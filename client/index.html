@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Puff &amp; Pass — Co-op Survival</title>
+  <link rel="stylesheet" href="style.css?v=11" />
+</head>
+<body>
+  <div id="app">
+    <!-- Sunburst + comic botanical backdrop for Home & Lobby -->
+    <div class="menu-backdrop" aria-hidden="true">
+      <div class="sunburst-layer"></div>
+      <div class="doodle-layer"></div>
+    </div>
+
+    <!-- Connection Status Pill -->
+    <div id="conn-banner" class="conn-banner hidden" role="status" aria-live="polite"></div>
+
+    <!-- HOME SCREEN -->
+    <main id="screen-home" class="screen active">
+      <div class="panel home-panel">
+        <header class="brand">
+          <div class="brand-emblem" aria-hidden="true">
+            <svg viewBox="0 0 64 64" width="44" height="44" fill="none">
+              <circle cx="32" cy="32" r="29" fill="#59c944" stroke="#0b180d" stroke-width="4"/>
+              <path d="M32 12 C35 22 36 28 32 38 C28 28 29 22 32 12 Z" fill="#e9f9c8" stroke="#0b180d" stroke-width="2.4" stroke-linejoin="round"/>
+              <path d="M32 37 C23 29 18 24 14 21 C20 26 24 33 32 40 Z" fill="#d3f29f" stroke="#0b180d" stroke-width="2.4" stroke-linejoin="round"/>
+              <path d="M32 37 C41 29 46 24 50 21 C44 26 40 33 32 40 Z" fill="#d3f29f" stroke="#0b180d" stroke-width="2.4" stroke-linejoin="round"/>
+              <path d="M32 40 C22 38 17 36 13 37 C19 40 25 43 32 43 Z" fill="#b7e878" stroke="#0b180d" stroke-width="2.2" stroke-linejoin="round"/>
+              <path d="M32 40 C42 38 47 36 51 37 C45 40 39 43 32 43 Z" fill="#b7e878" stroke="#0b180d" stroke-width="2.2" stroke-linejoin="round"/>
+              <path d="M32 41 L32 52" stroke="#0b180d" stroke-width="3" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <h1 class="game-title">PUFF &amp; PASS</h1>
+          <p class="subtitle">1–5 Player Co-op Arena Survival</p>
+        </header>
+
+        <div class="form-group">
+          <label for="player-name">Player Name</label>
+          <input
+            id="player-name"
+            type="text"
+            maxlength="14"
+            autocomplete="nickname"
+            placeholder="Enter name (max 14)"
+          />
+        </div>
+
+        <div class="form-group">
+          <label id="label-gametime">Game Time</label>
+          <div id="home-time-grid" class="time-grid" role="radiogroup" aria-labelledby="label-gametime">
+            <button type="button" class="time-btn" data-minutes="1">1 min</button>
+            <button type="button" class="time-btn" data-minutes="3">3 min</button>
+            <button type="button" class="time-btn active" data-minutes="6">6 min</button>
+            <button type="button" class="time-btn" data-minutes="10">10 min</button>
+            <button type="button" class="time-btn" data-minutes="15">15 min</button>
+            <button type="button" class="time-btn" data-minutes="20">20 min</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label id="label-map">Select Map</label>
+          <div id="home-map-grid" class="map-grid" role="radiogroup" aria-labelledby="label-map">
+            <button type="button" class="map-btn active" data-map="grove">
+              <span class="map-name">Emerald Sunburst</span>
+              <span class="map-tag">4 Speed Pads</span>
+            </button>
+            <button type="button" class="map-btn" data-map="ruins">
+              <span class="map-name">Temple Oasis</span>
+              <span class="map-tag">Heal Springs + Pillars</span>
+            </button>
+            <button type="button" class="map-btn" data-map="maze">
+              <span class="map-name">Mushroom Hedge</span>
+              <span class="map-tag">Warp Portals + Hedges</span>
+            </button>
+            <button type="button" class="map-btn" data-map="swamp">
+              <span class="map-name">Toxic Bayou</span>
+              <span class="map-tag">Acid Pits + Logs</span>
+            </button>
+            <button type="button" class="map-btn" data-map="cyber">
+              <span class="map-name">Neon Reactor</span>
+              <span class="map-tag">Teleporters + Boosts</span>
+            </button>
+            <button type="button" class="map-btn" data-map="volcano">
+              <span class="map-name">Magma Crater</span>
+              <span class="map-tag">Lava Pits + Obsidian</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="action-stack">
+          <button id="btn-create" class="btn btn-primary" type="button">Create Room</button>
+
+          <div class="divider"><span>or join a party</span></div>
+
+          <div class="join-row">
+            <input
+              id="join-room-id"
+              type="text"
+              maxlength="6"
+              autocomplete="off"
+              autocapitalize="characters"
+              placeholder="Room ID"
+              aria-label="Room ID"
+            />
+            <button id="btn-join" class="btn btn-secondary" type="button">Join Room</button>
+          </div>
+        </div>
+
+        <p id="home-error" class="error-msg" role="alert"></p>
+
+        <footer class="home-hints">
+          <span>WASD / Arrows / Touch</span>
+          <span>Attack: Space / Click</span>
+          <span>Mute: M</span>
+        </footer>
+      </div>
+    </main>
+
+    <!-- LOBBY SCREEN -->
+    <section id="screen-lobby" class="screen">
+      <div class="panel lobby-panel">
+        <div class="lobby-header">
+          <div>
+            <span class="field-caption">ROOM CODE</span>
+            <div id="lobby-room-id" class="room-code">------</div>
+          </div>
+          <div class="lobby-meta">
+            <div class="lobby-badges">
+              <span id="lobby-map" class="lobby-map-badge">Emerald Sunburst</span>
+              <span id="lobby-time" class="lobby-time-badge">6 min</span>
+              <span id="lobby-count" class="player-count">0 / 5</span>
+            </div>
+            <div class="copy-actions">
+              <button id="btn-copy-id" class="btn btn-ghost btn-sm" type="button">Copy room ID</button>
+              <button id="btn-copy-link" class="btn btn-ghost btn-sm" type="button">Copy room link</button>
+            </div>
+          </div>
+        </div>
+
+        <p id="lobby-notice" class="lobby-notice" role="status"></p>
+
+        <div class="lobby-body">
+          <div class="players-col">
+            <h2>Squad</h2>
+            <ul id="lobby-players" class="player-list"></ul>
+          </div>
+
+          <div class="chat-col">
+            <h2>Lobby Chat</h2>
+            <div id="chat-log" class="chat-log" aria-live="polite"></div>
+            <form id="chat-form" class="chat-form">
+              <input
+                id="chat-input"
+                type="text"
+                maxlength="120"
+                autocomplete="off"
+                placeholder="Message squad (max 120)..."
+                aria-label="Chat message"
+              />
+              <button class="btn btn-secondary btn-sm" type="submit">Send</button>
+            </form>
+          </div>
+        </div>
+
+        <div class="lobby-footer">
+          <button id="btn-leave-lobby" class="btn btn-danger" type="button">Leave Room</button>
+          <div class="lobby-primary-actions">
+            <button id="btn-ready" class="btn btn-secondary" type="button">Ready</button>
+            <button id="btn-start" class="btn btn-primary hidden" type="button" disabled>Start Game</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- GAME SCREEN -->
+    <section id="screen-game" class="screen game-screen">
+      <div id="canvas-stage" class="canvas-stage">
+        <canvas id="game-canvas"></canvas>
+
+        <!-- In-game HUD -->
+        <div id="hud" class="hud">
+          <div class="hud-top-left">
+            <div class="hp-bar-wrap">
+              <div id="hud-hp-fill" class="hp-bar-fill"></div>
+              <span id="hud-hp-text" class="hp-bar-text">100 / 100</span>
+            </div>
+            <div id="hud-shields" class="shield-pips" aria-label="Shield charges"></div>
+            <div id="hud-teammates" class="teammates-panel"></div>
+          </div>
+
+          <div class="hud-top-center">
+            <div class="wave-pill">
+              <span id="hud-wave">Wave 1</span>
+              <span class="sep">•</span>
+              <span id="hud-timer" class="hud-timer">06:00</span>
+              <span class="sep">•</span>
+              <span id="hud-kills">Kills: 0</span>
+            </div>
+          </div>
+
+          <div class="hud-top-right">
+            <button id="btn-leave-game" class="btn btn-danger btn-xs" type="button" title="Go Back to Menu">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="15 18 9 12 15 6"/>
+                <line x1="9" y1="12" x2="21" y2="12"/>
+              </svg>
+              <span>Back</span>
+            </button>
+            <button id="btn-mute" class="btn btn-ghost btn-xs btn-icon" type="button" title="Toggle Audio (M)" aria-label="Toggle Audio">
+              <svg id="icon-sound-on" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" fill-opacity="0.25"/>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+              </svg>
+              <svg id="icon-sound-off" class="hidden" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" fill-opacity="0.25"/>
+                <line x1="23" y1="9" x2="17" y2="15"/>
+                <line x1="17" y1="9" x2="23" y2="15"/>
+              </svg>
+            </button>
+            <button id="btn-fullscreen" class="btn btn-ghost btn-xs btn-icon" type="button" title="Toggle Fullscreen" aria-label="Toggle Fullscreen">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="15 3 21 3 21 9"/>
+                <polyline points="9 21 3 21 3 15"/>
+                <line x1="21" y1="3" x2="14" y2="10"/>
+                <line x1="3" y1="21" x2="10" y2="14"/>
+              </svg>
+            </button>
+            <span id="hud-ping" class="ping-pill">-- ms</span>
+          </div>
+        </div>
+
+        <!-- Mobile Virtual Joystick -->
+        <div id="touch-joystick" class="touch-joystick hidden" aria-hidden="true">
+          <div id="joystick-base" class="joystick-base">
+            <span class="joy-label">MOVE</span>
+            <div id="joystick-knob" class="joystick-knob"></div>
+          </div>
+        </div>
+
+        <!-- Active Attack Button (Desktop & Mobile) -->
+        <button id="btn-attack" class="attack-btn cooldown" type="button" disabled title="Collect a weapon on the battlefield">
+          <svg class="attack-btn-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+          </svg>
+          <span id="attack-btn-name" class="attack-btn-name">No Weapon</span>
+          <span id="attack-btn-cd" class="attack-btn-cd">Collect on Field</span>
+        </button>
+
+        <!-- UPGRADE PHASE OVERLAY -->
+        <div id="overlay-upgrade" class="overlay hidden">
+          <div class="panel upgrade-panel">
+            <div class="upgrade-header">
+              <h2>Pick an Upgrade</h2>
+              <span id="upgrade-timer" class="upgrade-timer">15s</span>
+            </div>
+            <p id="upgrade-waiting" class="upgrade-waiting"></p>
+            <div id="upgrade-cards" class="upgrade-cards"></div>
+          </div>
+        </div>
+
+        <!-- GAME OVER OVERLAY -->
+        <div id="overlay-gameover" class="overlay hidden">
+          <div class="panel gameover-panel">
+            <h2 id="go-title" class="gameover-title">SQUAD WIPED</h2>
+            <div class="gameover-summary">
+              <div class="summary-stat">
+                <span class="stat-label">Wave Reached</span>
+                <span id="go-wave" class="stat-value">1</span>
+              </div>
+              <div class="summary-stat">
+                <span class="stat-label">Team Kills</span>
+                <span id="go-kills" class="stat-value">0</span>
+              </div>
+              <div class="summary-stat">
+                <span class="stat-label">Room Best Wave</span>
+                <span id="go-best-wave" class="stat-value">1</span>
+              </div>
+            </div>
+
+            <table class="stats-table">
+              <thead>
+                <tr>
+                  <th>Player</th>
+                  <th>Kills</th>
+                  <th>Damage</th>
+                  <th>Revives</th>
+                </tr>
+              </thead>
+              <tbody id="go-stats-body"></tbody>
+            </table>
+
+            <div class="gameover-actions">
+              <button id="btn-leave-gameover" class="btn btn-danger" type="button">Leave Room</button>
+              <button id="btn-play-again" class="btn btn-primary hidden" type="button">Play Again</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="net.js?v=11"></script>
+  <script src="render.js?v=11"></script>
+  <script src="game.js?v=11"></script>
+</body>
+</html>

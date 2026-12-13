@@ -1,0 +1,502 @@
+// Room class managing lobby state, player slots, reconnect grace timers,
+// chat, fixed-timestep simulation loop, and snapshot broadcasting.
+
+const crypto = require('crypto');
+const WebSocket = require('ws');
+const config = require('./config');
+const { GameSimulation } = require('./game');
+
+function sanitizeText(str, maxLen) {
+  if (typeof str !== 'string') return '';
+  // Strip control characters and collapse whitespace, then slice to maxLen
+  return str
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .trim()
+    .slice(0, maxLen);
+}
+
+class Room {
+  constructor(id, onDelete, gameTimeMinutes = config.DEFAULT_GAME_TIME_MIN, mapId = config.DEFAULT_MAP_ID) {
+    this.id = id;
+    this.onDelete = onDelete;
+    this.gameTimeMinutes = config.ALLOWED_GAME_TIMES_MIN.includes(gameTimeMinutes)
+      ? gameTimeMinutes
+      : config.DEFAULT_GAME_TIME_MIN;
+    const validMap = config.MAPS.find((m) => m.id === mapId);
+    this.mapId = validMap ? validMap.id : config.DEFAULT_MAP_ID;
+    this.state = 'lobby'; // 'lobby' | 'playing'
+    this.hostId = null;
+    this.bestWave = 0;
+
+    this.players = new Map(); // playerId -> playerObj
+    this.tokenToPlayerId = new Map(); // sessionToken -> playerId
+
+    this.sim = null;
+    this.tickInterval = null;
+    this.snapshotInterval = null;
+    this.inactivityTimer = null;
+
+    this.lastTickTime = Date.now();
+    this.accumulator = 0;
+    this.destroyed = false;
+
+    this.touchActivity();
+  }
+
+  touchActivity() {
+    if (this.destroyed) return;
+    if (this.inactivityTimer) clearTimeout(this.inactivityTimer);
+    this.inactivityTimer = setTimeout(() => {
+      this.broadcast({ type: 'error', code: 'INACTIVE', message: 'Room closed due to inactivity' });
+      this.destroy();
+    }, config.ROOM_INACTIVITY_MS);
+  }
+
+  getNextAvailableColorIndex() {
+    const used = new Set();
+    for (const p of this.players.values()) {
+      used.add(p.colorIndex);
+    }
+    for (let i = 0; i < config.PLAYER_COLORS.length; i++) {
+      if (!used.has(i)) return i;
+    }
+    return 0;
+  }
+
+  addPlayer(ws, rawName) {
+    if (this.destroyed) return { error: 'Room not found' };
+    if (this.state !== 'lobby') return { error: 'Game already in progress' };
+    if (this.players.size >= config.MAX_PLAYERS_PER_ROOM) return { error: 'Room is full' };
+
+    this.touchActivity();
+    const cleanName = sanitizeText(rawName, config.NAME_MAX_LEN) || `Adventurer`;
+    const id = crypto.randomBytes(6).toString('hex');
+    const sessionToken = crypto.randomBytes(16).toString('hex');
+    const colorIndex = this.getNextAvailableColorIndex();
+
+    if (!this.hostId) {
+      this.hostId = id;
+    }
+
+    const player = {
+      id,
+      name: cleanName,
+      colorIndex,
+      ready: false,
+      ws,
+      connected: true,
+      sessionToken,
+      disconnectTimer: null,
+      lastChatAt: 0
+    };
+
+    this.players.set(id, player);
+    this.tokenToPlayerId.set(sessionToken, id);
+
+    this.sendTo(player, {
+      type: 'joined',
+      roomId: this.id,
+      playerId: id,
+      sessionToken,
+      state: this.state
+    });
+
+    this.broadcastLobbyState(`${player.name} joined the room.`);
+    return { player };
+  }
+
+  reconnectPlayer(ws, sessionToken) {
+    if (this.destroyed) return { error: 'Room not found' };
+    if (typeof sessionToken !== 'string' || !sessionToken) {
+      return { error: 'Invalid session' };
+    }
+    const playerId = this.tokenToPlayerId.get(sessionToken);
+    if (!playerId) return { error: 'Session expired' };
+
+    const player = this.players.get(playerId);
+    if (!player) return { error: 'Session expired' };
+
+    this.touchActivity();
+
+    if (player.disconnectTimer) {
+      clearTimeout(player.disconnectTimer);
+      player.disconnectTimer = null;
+    }
+
+    // Close previous socket if still lingering
+    if (player.ws && player.ws !== ws && player.ws.readyState === WebSocket.OPEN) {
+      try { player.ws.close(1000, 'Replaced by reconnect'); } catch (_) {}
+    }
+
+    player.ws = ws;
+    player.connected = true;
+
+    if (this.sim) {
+      this.sim.setPlayerConnected(player.id, true);
+    }
+
+    this.sendTo(player, {
+      type: 'joined',
+      roomId: this.id,
+      playerId: player.id,
+      sessionToken: player.sessionToken,
+      state: this.state,
+      reconnected: true
+    });
+
+    if (this.state === 'lobby') {
+      this.broadcastLobbyState(`${player.name} reconnected.`);
+    } else if (this.sim) {
+      this.sendTo(player, {
+        type: 'game_started',
+        roomId: this.id,
+        hostId: this.hostId,
+        bestWave: this.bestWave,
+        gameTimeMinutes: this.gameTimeMinutes,
+        mapId: this.mapId
+      });
+      if (this.sim.phase === 'upgrade') {
+        const cards = this.sim.getUpgradeStateForPlayer(player.id);
+        if (cards) {
+          this.sendTo(player, { type: 'upgrade_offer', cards });
+        }
+      } else if (this.sim.phase === 'gameover') {
+        this.sendTo(player, this.buildGameOverPayload());
+      }
+    }
+
+    return { player };
+  }
+
+  handleSocketClose(playerId) {
+    const player = this.players.get(playerId);
+    if (!player) return;
+
+    player.ws = null;
+    player.connected = false;
+
+    if (this.state === 'lobby') {
+      // In lobby, remove immediately on disconnect
+      this.removePlayer(playerId, `${player.name} left the room.`);
+      return;
+    }
+
+    // Mid-game disconnect: keep slot for 30 seconds so player can reconnect
+    if (this.sim) {
+      this.sim.setPlayerConnected(playerId, false);
+    }
+
+    if (player.disconnectTimer) clearTimeout(player.disconnectTimer);
+    player.disconnectTimer = setTimeout(() => {
+      this.removePlayer(playerId, `${player.name} disconnected.`);
+    }, config.RECONNECT_GRACE_MS);
+
+    this.broadcast({
+      type: 'system_notice',
+      message: `${player.name} disconnected (30s to reconnect).`
+    });
+  }
+
+  removePlayer(playerId, notice) {
+    const player = this.players.get(playerId);
+    if (!player) return;
+
+    if (player.disconnectTimer) {
+      clearTimeout(player.disconnectTimer);
+      player.disconnectTimer = null;
+    }
+
+    this.players.delete(playerId);
+    this.tokenToPlayerId.delete(player.sessionToken);
+
+    if (this.sim) {
+      this.sim.removePlayer(playerId);
+    }
+
+    if (this.players.size === 0) {
+      this.destroy();
+      return;
+    }
+
+    // Promote next player to host if host left
+    let hostNotice = notice || null;
+    if (this.hostId === playerId) {
+      const nextHost = this.pickNextHost();
+      if (nextHost) {
+        this.hostId = nextHost.id;
+        hostNotice = `${player.name} left. ${nextHost.name} is now the host!`;
+      }
+    }
+
+    if (this.state === 'lobby') {
+      this.broadcastLobbyState(hostNotice);
+    } else {
+      if (hostNotice) {
+        this.broadcast({ type: 'system_notice', message: hostNotice, hostId: this.hostId });
+      }
+      if (this.sim && this.sim.phase === 'gameover') {
+        this.broadcast(this.buildGameOverPayload());
+      }
+    }
+  }
+
+  pickNextHost() {
+    // Prefer a connected player first, fallback to any remaining player
+    for (const p of this.players.values()) {
+      if (p.connected) return p;
+    }
+    return this.players.values().next().value || null;
+  }
+
+  toggleReady(playerId) {
+    if (this.state !== 'lobby') return;
+    const p = this.players.get(playerId);
+    if (!p) return;
+    this.touchActivity();
+    p.ready = !p.ready;
+    this.broadcastLobbyState();
+  }
+
+  handleChat(playerId, rawMessage) {
+    if (this.state !== 'lobby') return;
+    const p = this.players.get(playerId);
+    if (!p) return;
+
+    const now = Date.now();
+    if (now - p.lastChatAt < config.CHAT_COOLDOWN_MS) {
+      this.sendTo(p, { type: 'chat_rate_limit' });
+      return;
+    }
+
+    const text = sanitizeText(rawMessage, config.CHAT_MAX_LEN);
+    if (!text) return;
+
+    p.lastChatAt = now;
+    this.touchActivity();
+    this.broadcast({
+      type: 'chat',
+      playerId: p.id,
+      name: p.name,
+      colorIndex: p.colorIndex,
+      text
+    });
+  }
+
+  startGame(requesterId) {
+    if (this.state !== 'lobby') return;
+    if (requesterId !== this.hostId) return;
+    if (this.players.size < 1) return;
+
+    // Require all players in the lobby to be ready
+    for (const p of this.players.values()) {
+      if (!p.ready) return;
+    }
+
+    this.touchActivity();
+    this.state = 'playing';
+
+    const roomPlayers = Array.from(this.players.values());
+    this.sim = new GameSimulation(roomPlayers, (newPhase, wave) => {
+      this.onSimPhaseChange(newPhase, wave);
+    }, this.gameTimeMinutes, this.mapId);
+
+    this.broadcast({
+      type: 'game_started',
+      roomId: this.id,
+      hostId: this.hostId,
+      bestWave: this.bestWave,
+      gameTimeMinutes: this.gameTimeMinutes,
+      mapId: this.mapId
+    });
+
+    this.startLoops();
+  }
+
+  onSimPhaseChange(newPhase, wave) {
+    this.touchActivity();
+    if (newPhase === 'upgrade') {
+      for (const p of this.players.values()) {
+        if (!p.connected) continue;
+        const cards = this.sim.getUpgradeStateForPlayer(p.id);
+        if (cards) {
+          this.sendTo(p, { type: 'upgrade_offer', cards });
+        }
+      }
+    } else if (newPhase === 'gameover') {
+      if (wave > this.bestWave) {
+        this.bestWave = wave;
+      }
+      this.broadcast(this.buildGameOverPayload());
+    }
+  }
+
+  buildGameOverPayload() {
+    const stats = [];
+    if (this.sim) {
+      for (const sp of this.sim.players.values()) {
+        stats.push({
+          id: sp.id,
+          name: sp.name,
+          colorIndex: sp.colorIndex,
+          kills: sp.kills,
+          damageDealt: Math.round(sp.damageDealt),
+          revives: sp.revives
+        });
+      }
+    }
+    return {
+      type: 'gameover',
+      reason: this.sim ? this.sim.endReason : 'wiped',
+      wave: this.sim ? this.sim.wave : 1,
+      bestWave: this.bestWave,
+      teamKills: this.sim ? this.sim.teamKills : 0,
+      hostId: this.hostId,
+      stats
+    };
+  }
+
+  playAgain(requesterId) {
+    if (this.state !== 'playing') return;
+    if (requesterId !== this.hostId) return;
+    if (!this.sim || this.sim.phase !== 'gameover') return;
+
+    this.touchActivity();
+    this.stopLoops();
+    this.sim = null;
+    this.state = 'lobby';
+
+    for (const p of this.players.values()) {
+      p.ready = false;
+    }
+
+    this.broadcast({ type: 'return_lobby', roomId: this.id });
+    this.broadcastLobbyState('Returned to lobby. Ready up for another run!');
+  }
+
+  handleInput(playerId, dx, dy, seq) {
+    if (this.state !== 'playing' || !this.sim) return;
+    this.touchActivity();
+    this.sim.setPlayerInput(playerId, dx, dy, seq);
+  }
+
+  handleAttack(playerId, aimX, aimY) {
+    if (this.state !== 'playing' || !this.sim) return;
+    this.touchActivity();
+    this.sim.triggerPlayerAttack(playerId, aimX, aimY);
+  }
+
+  handlePickUpgrade(playerId, choiceIndex) {
+    if (this.state !== 'playing' || !this.sim) return;
+    this.touchActivity();
+    const ok = this.sim.pickUpgrade(playerId, choiceIndex);
+    if (ok) {
+      const p = this.players.get(playerId);
+      if (p) this.sendTo(p, { type: 'upgrade_picked', choiceIndex });
+    }
+  }
+
+  startLoops() {
+    this.stopLoops();
+    this.lastTickTime = Date.now();
+    this.accumulator = 0;
+
+    const fixedStep = 1 / config.TICK_RATE;
+
+    // 30Hz authoritative fixed-timestep simulation loop
+    this.tickInterval = setInterval(() => {
+      if (this.destroyed || !this.sim) return;
+      const now = Date.now();
+      const frameDt = Math.min(config.MAX_DT, Math.max(0, (now - this.lastTickTime) / 1000));
+      this.lastTickTime = now;
+      this.accumulator += frameDt;
+
+      while (this.accumulator >= fixedStep) {
+        this.sim.step(fixedStep);
+        this.accumulator -= fixedStep;
+      }
+    }, config.TICK_MS);
+
+    // 20Hz compact snapshot broadcast loop
+    this.snapshotInterval = setInterval(() => {
+      if (this.destroyed || !this.sim) return;
+      const snap = this.sim.buildSnapshot();
+      this.broadcast(snap);
+    }, config.SNAPSHOT_MS);
+  }
+
+  stopLoops() {
+    if (this.tickInterval) {
+      clearInterval(this.tickInterval);
+      this.tickInterval = null;
+    }
+    if (this.snapshotInterval) {
+      clearInterval(this.snapshotInterval);
+      this.snapshotInterval = null;
+    }
+  }
+
+  broadcastLobbyState(notice = null) {
+    const playersList = Array.from(this.players.values()).map((p) => ({
+      id: p.id,
+      name: p.name,
+      colorIndex: p.colorIndex,
+      ready: p.ready,
+      isHost: p.id === this.hostId,
+      connected: p.connected
+    }));
+
+    this.broadcast({
+      type: 'lobby_state',
+      roomId: this.id,
+      hostId: this.hostId,
+      bestWave: this.bestWave,
+      gameTimeMinutes: this.gameTimeMinutes,
+      mapId: this.mapId,
+      maxPlayers: config.MAX_PLAYERS_PER_ROOM,
+      players: playersList,
+      notice
+    });
+  }
+
+  sendTo(player, payload) {
+    if (!player || !player.ws || player.ws.readyState !== WebSocket.OPEN) return;
+    try {
+      player.ws.send(JSON.stringify(payload));
+    } catch (_) {
+      // Socket send errors are handled on close
+    }
+  }
+
+  broadcast(payload) {
+    const encoded = JSON.stringify(payload);
+    for (const p of this.players.values()) {
+      if (p.ws && p.ws.readyState === WebSocket.OPEN) {
+        try {
+          p.ws.send(encoded);
+        } catch (_) {}
+      }
+    }
+  }
+
+  destroy() {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.stopLoops();
+    if (this.inactivityTimer) {
+      clearTimeout(this.inactivityTimer);
+      this.inactivityTimer = null;
+    }
+    for (const p of this.players.values()) {
+      if (p.disconnectTimer) {
+        clearTimeout(p.disconnectTimer);
+        p.disconnectTimer = null;
+      }
+    }
+    this.players.clear();
+    this.tokenToPlayerId.clear();
+    this.sim = null;
+    if (this.onDelete) this.onDelete(this.id);
+  }
+}
+
+module.exports = { Room, sanitizeText };

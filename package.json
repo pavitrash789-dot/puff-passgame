@@ -1,0 +1,18 @@
+{
+  "name": "puff-and-pass",
+  "version": "1.0.0",
+  "description": "Puff & Pass - Endless co-op multiplayer dungeon survival game",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node test/verify.js",
+    "bots": "node test/bots.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "ws": "^8.18.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
