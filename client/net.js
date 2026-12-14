@@ -23,6 +23,22 @@
       this.queuedJump = false;
       this.lastInputSentAt = 0;
       this.inputSeq = 0;
+
+      // Read-only diagnostic counters (for F3 debug overlay)
+      this.bytesWindowStart = performance.now();
+      this.bytesInWindow = 0;
+      this.bytesPerSec = 0;
+    }
+
+    getBytesPerSec() {
+      const now = performance.now();
+      const elapsed = now - this.bytesWindowStart;
+      if (elapsed >= 1000) {
+        this.bytesPerSec = Math.round((this.bytesInWindow * 1000) / elapsed);
+        this.bytesInWindow = 0;
+        this.bytesWindowStart = now;
+      }
+      return this.bytesPerSec;
     }
 
     getWsUrl() {
@@ -82,6 +98,14 @@
       };
 
       ws.onmessage = (event) => {
+        const rawStr = typeof event.data === 'string' ? event.data : '';
+        this.bytesInWindow += rawStr.length || (event.data && event.data.byteLength) || 0;
+        const nowPerf = performance.now();
+        if (nowPerf - this.bytesWindowStart >= 1000) {
+          this.bytesPerSec = Math.round((this.bytesInWindow * 1000) / (nowPerf - this.bytesWindowStart));
+          this.bytesInWindow = 0;
+          this.bytesWindowStart = nowPerf;
+        }
         let msg;
         try {
           msg = JSON.parse(event.data);
@@ -99,6 +123,8 @@
         }
 
         if (msg.type === 'joined') {
+          this.saveSession(msg.roomId, msg.sessionToken);
+        } else if (msg.type === 'game_started' && msg.roomId && msg.sessionToken) {
           this.saveSession(msg.roomId, msg.sessionToken);
         } else if (msg.type === 'left_room' || msg.type === 'reconnect_failed' || msg.type === 'join_error') {
           this.clearSession();

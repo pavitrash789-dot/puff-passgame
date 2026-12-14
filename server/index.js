@@ -3,6 +3,7 @@
 const http = require('http');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const express = require('express');
 const WebSocket = require('ws');
 const config = require('./config');
@@ -48,23 +49,87 @@ function createGameServer() {
   const publicDir = path.join(__dirname, '..', 'public');
   const threeBuildDir = path.join(__dirname, '..', 'node_modules', 'three', 'build');
 
+  // Built-in gzip/brotli compression for text, JS, CSS, HTML & JSON responses
+  app.use((req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+    const ae = String(req.headers['accept-encoding'] || '');
+    const useBr = ae.includes('br');
+    const useGzip = !useBr && ae.includes('gzip');
+    if (!useBr && !useGzip) return next();
+
+    const origWrite = res.write.bind(res);
+    const origEnd = res.end.bind(res);
+    const chunks = [];
+    let compressible = null;
+
+    function checkCompressible() {
+      if (compressible !== null) return compressible;
+      const ct = String(res.getHeader('Content-Type') || '');
+      const enc = res.getHeader('Content-Encoding');
+      compressible = !enc && (/text\/|javascript|json|svg\+xml/i.test(ct));
+      return compressible;
+    }
+
+    res.write = function (chunk, encoding, cb) {
+      if (chunk !== undefined && chunk !== null && checkCompressible()) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding));
+        if (typeof cb === 'function') cb();
+        return true;
+      }
+      return origWrite(chunk, encoding, cb);
+    };
+
+    res.end = function (chunk, encoding, cb) {
+      if (chunk !== undefined && chunk !== null && checkCompressible()) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding));
+        const raw = Buffer.concat(chunks);
+        if (raw.length < 512) {
+          res.setHeader('Content-Length', raw.length);
+          return origEnd(raw, cb);
+        }
+        res.removeHeader('Content-Length');
+        res.setHeader('Vary', 'Accept-Encoding');
+        const finish = (err, out) => {
+          if (err) return origEnd(raw, cb);
+          res.setHeader('Content-Encoding', useBr ? 'br' : 'gzip');
+          res.setHeader('Content-Length', out.length);
+          return origEnd(out, cb);
+        };
+        if (useBr) zlib.brotliCompress(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } }, finish);
+        else zlib.gzip(raw, { level: 6 }, finish);
+        return true;
+      }
+      if (chunks.length > 0) {
+        for (const c of chunks) origWrite(c);
+      }
+      return origEnd(chunk, encoding, cb);
+    };
+    next();
+  });
+
   app.get('/health', (_req, res) => {
     res.status(200).type('text/plain').send('ok');
   });
 
   app.use('/vendor/three', express.static(threeBuildDir, {
-    maxAge: '1d'
+    maxAge: '7d',
+    immutable: true
   }));
 
   app.use('/public', express.static(publicDir, {
+    maxAge: '1d',
     setHeaders: (res) => {
-      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
     }
   }));
 
   app.use(express.static(clientDir, {
-    setHeaders: (res) => {
-      res.setHeader('Cache-Control', 'no-cache');
+    setHeaders: (res, filePath) => {
+      if (filePath.endsWith('.html')) {
+        res.setHeader('Cache-Control', 'no-cache');
+      } else {
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+      }
     }
   }));
 
@@ -75,7 +140,20 @@ function createGameServer() {
   });
 
   const rooms = new Map(); // roomId -> Room
+  const soloRooms = new Map(); // soloId -> Room (brief reconnect grace)
   const ipConnections = new Map(); // ip -> active socket count
+
+  // Server-side WebSocket ping/pong heartbeat to reap stale/dead mobile or proxy sockets
+  const heartbeatInterval = setInterval(() => {
+    for (const clientWs of wss.clients) {
+      if (clientWs.isAlive === false) {
+        try { clientWs.terminate(); } catch (_) {}
+        continue;
+      }
+      clientWs.isAlive = false;
+      try { clientWs.ping(); } catch (_) {}
+    }
+  }, 15000);
 
   function sendJson(ws, payload) {
     if (ws.readyState === WebSocket.OPEN) {
@@ -94,6 +172,8 @@ function createGameServer() {
       return;
     }
     ipConnections.set(ip, currentCount + 1);
+    ws.isAlive = true;
+    ws.on('pong', () => { ws.isAlive = true; });
 
     const conn = {
       ip,
@@ -191,13 +271,17 @@ function createGameServer() {
               mapId = msg.mapId;
             }
             const kartStyle = Number.isInteger(msg.kartStyle) && msg.kartStyle >= 0 && msg.kartStyle < 6 ? msg.kartStyle : 0;
-            const soloRoom = new Room('SOLO', null, gameTimeMin, mapId, { isSolo: true });
+            const soloId = `SOLO_${crypto.randomBytes(4).toString('hex')}`;
+            const soloRoom = new Room(soloId, (deletedId) => {
+              soloRooms.delete(deletedId);
+            }, gameTimeMin, mapId, { isSolo: true });
             const res = soloRoom.addPlayer(ws, msg.name, kartStyle, true);
             if (res.error) {
               soloRoom.destroy();
               sendJson(ws, { type: 'join_error', message: res.error });
               return;
             }
+            soloRooms.set(soloId, soloRoom);
             conn.soloRoom = soloRoom;
             conn.playerId = res.player.id;
             soloRoom.startSoloMatch();
@@ -264,7 +348,19 @@ function createGameServer() {
               sendJson(ws, { type: 'reconnect_failed', message: 'Session expired' });
               return;
             }
-            const normalizedId = msg.roomId.trim().toUpperCase();
+            const rawId = msg.roomId.trim();
+            const soloRoom = soloRooms.get(rawId);
+            if (soloRoom) {
+              const res = soloRoom.reconnectPlayer(ws, msg.sessionToken);
+              if (res.error) {
+                sendJson(ws, { type: 'reconnect_failed', message: res.error });
+                return;
+              }
+              conn.soloRoom = soloRoom;
+              conn.playerId = res.player.id;
+              return;
+            }
+            const normalizedId = rawId.toUpperCase();
             const room = rooms.get(normalizedId);
             if (!room) {
               sendJson(ws, { type: 'reconnect_failed', message: 'Room not found' });
@@ -397,7 +493,15 @@ function createGameServer() {
       if (c <= 1) ipConnections.delete(conn.ip);
       else ipConnections.set(conn.ip, c - 1);
 
-      clearSoloRoom();
+      if (conn.soloRoom && conn.playerId) {
+        if (conn.soloRoom.state === 'playing' && conn.soloRoom.sim && conn.soloRoom.sim.phase === 'playing') {
+          conn.soloRoom.handleSocketClose(conn.playerId);
+        } else {
+          clearSoloRoom();
+        }
+      } else {
+        clearSoloRoom();
+      }
       if (conn.roomId && conn.playerId) {
         const room = rooms.get(conn.roomId);
         if (room) {
@@ -412,10 +516,15 @@ function createGameServer() {
   });
 
   function shutdown() {
+    clearInterval(heartbeatInterval);
     for (const room of rooms.values()) {
       room.destroy();
     }
     rooms.clear();
+    for (const sr of soloRooms.values()) {
+      sr.destroy();
+    }
+    soloRooms.clear();
     wss.close();
     server.close();
   }

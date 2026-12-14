@@ -2,9 +2,10 @@
 // Room/Lobby/Chat UI, Match Timer, WebAudio Engine & Combat SFX, Live FFA Leaderboard,
 // Tab Scoreboard, Results Podium, Prediction + Reconciliation & Interpolation.
 
-import { KartRenderer3D, HomeKartPreview, KART_STYLES } from './render3d.js?v=14';
+import { KartRenderer3D, HomeKartPreview, KART_STYLES } from './render3d.js?v=16';
 
-const INTERP_DELAY_MS = 100;
+const FIXED_PRED_DT = 1 / 30;
+const BASE_INTERP_DELAY_MS = 105;
 const PLAYER_COLORS = ['#7fe0d0', '#ff8a3d', '#b07cff', '#ffd166', '#ff3d7f'];
 const MAPS = [
   { id: 'grove', name: 'Emerald Sunburst' },
@@ -248,6 +249,7 @@ const els = {
   hudBoostTag: document.getElementById('hud-boost-tag'),
   hudDriftFill: document.getElementById('hud-drift-fill'),
   killFeed: document.getElementById('kill-feed'),
+  debugOverlay: document.getElementById('debug-overlay'),
   respawnBanner: document.getElementById('respawn-banner'),
   respawnCountdown: document.getElementById('respawn-countdown'),
   btnLeaveGame: document.getElementById('btn-leave-game'),
@@ -310,6 +312,10 @@ const state = {
 
   // Authoritative sync & prediction state
   snapshots: [], // [{ recvTime, data }]
+  lastSnapKartMap: new Map(), // id -> last full kart snapshot object
+  lastSnapMeta: { ph: 'playing', mp: 'grove', cd: 0, tl: 360, bx: [], pr: [], mn: [] },
+  lastSnapRecvMs: 0,
+  interpDelayMs: BASE_INTERP_DELAY_MS,
   remoteWheelSpin: new Map(), // id -> wheelSpin radians
   localKart: null,
   localWeaponIdx: -1,
@@ -326,10 +332,26 @@ const state = {
     errY: 0,
     errZ: 0,
     errYaw: 0,
+    accum: 0,
+    prevX: 0,
+    prevY: 0,
+    prevZ: 0,
+    prevYaw: 0,
+    replayKart: null,
     pendingInputs: [] // [{ seq, inp, dt }]
   },
 
   localTimerRemaining: 360,
+  debugVisible: false,
+  pingMs: 0,
+  serverTickMs: 0,
+  fps: 0,
+  fpsFrames: 0,
+  fpsLastAt: performance.now(),
+  lowFpsStreak: 0,
+  manualGfxOverride: false,
+  autoLoweredGfx: false,
+  debugLastDrawAt: 0,
   touchDriftActive: false,
   touchActionHeld: false,
   mouseActionHeld: false,
@@ -870,6 +892,10 @@ function resetMatchClientState() {
   state.goBannerUntilMs = 0;
   if (els.countdownBanner) els.countdownBanner.classList.add('hidden');
   state.snapshots = [];
+  state.lastSnapKartMap.clear();
+  state.lastSnapMeta = { ph: 'playing', mp: 'grove', cd: 0, tl: 360, bx: [], pr: [], mn: [] };
+  state.lastSnapRecvMs = 0;
+  state.interpDelayMs = BASE_INTERP_DELAY_MS;
   state.remoteWheelSpin.clear();
   state.killFeedItems = [];
   renderKillFeed();
@@ -879,6 +905,8 @@ function resetMatchClientState() {
   state.pred.errY = 0;
   state.pred.errZ = 0;
   state.pred.errYaw = 0;
+  state.pred.accum = 0;
+  state.lowFpsStreak = 0;
   state.touchDriftActive = false;
   state.touchActionHeld = false;
   state.mouseActionHeld = false;
@@ -913,8 +941,66 @@ function applySnapshotToKart(target, s) {
   target.grounded = Boolean(s.gr);
 }
 
-function handleSnapshot(snap) {
+function resolveDeltaSnapshot(raw) {
+  if (!raw.d) {
+    state.lastSnapKartMap.clear();
+    for (const k of (raw.k || [])) {
+      state.lastSnapKartMap.set(k.i, { ...k });
+    }
+    state.lastSnapMeta = {
+      ph: raw.ph || 'playing',
+      mp: raw.mp || state.lastSnapMeta.mp,
+      cd: typeof raw.cd === 'number' ? raw.cd : 0,
+      tl: typeof raw.tl === 'number' ? raw.tl : state.lastSnapMeta.tl,
+      bx: raw.bx || [],
+      pr: raw.pr || [],
+      mn: raw.mn || []
+    };
+    return raw;
+  }
+
+  if (raw.ph !== undefined) state.lastSnapMeta.ph = raw.ph;
+  if (raw.mp !== undefined) state.lastSnapMeta.mp = raw.mp;
+  if (raw.cd !== undefined) state.lastSnapMeta.cd = raw.cd;
+  if (raw.tl !== undefined) state.lastSnapMeta.tl = raw.tl;
+  if (raw.bx !== undefined) state.lastSnapMeta.bx = raw.bx;
+  if (raw.pr !== undefined) state.lastSnapMeta.pr = raw.pr;
+  if (raw.mn !== undefined) state.lastSnapMeta.mn = raw.mn;
+
+  for (const dk of (raw.k || [])) {
+    const prev = state.lastSnapKartMap.get(dk.i);
+    if (prev) Object.assign(prev, dk);
+    else state.lastSnapKartMap.set(dk.i, { ...dk });
+  }
+
+  return {
+    t: 's',
+    ts: raw.ts,
+    tk: raw.tk,
+    ph: state.lastSnapMeta.ph,
+    mp: state.lastSnapMeta.mp,
+    cd: state.lastSnapMeta.cd,
+    tl: state.lastSnapMeta.tl,
+    k: Array.from(state.lastSnapKartMap.values()).map((k) => ({ ...k })),
+    bx: state.lastSnapMeta.bx,
+    pr: state.lastSnapMeta.pr,
+    mn: state.lastSnapMeta.mn,
+    ev: raw.ev || []
+  };
+}
+
+function handleSnapshot(rawSnap) {
   const now = performance.now();
+  if (state.lastSnapRecvMs > 0) {
+    const gap = now - state.lastSnapRecvMs;
+    const targetDelay = Math.max(105, Math.min(185, gap * 1.45 + 32));
+    state.interpDelayMs = targetDelay > state.interpDelayMs
+      ? lerp(state.interpDelayMs, targetDelay, 0.35)
+      : lerp(state.interpDelayMs, targetDelay, 0.06);
+  }
+  state.lastSnapRecvMs = now;
+
+  const snap = resolveDeltaSnapshot(rawSnap);
   state.snapshots.push({ recvTime: now, data: snap });
   if (state.snapshots.length > 24) {
     state.snapshots.shift();
@@ -928,6 +1014,9 @@ function handleSnapshot(snap) {
 
   if (typeof snap.tl === 'number') {
     state.localTimerRemaining = snap.tl;
+  }
+  if (typeof snap.tk === 'number') {
+    state.serverTickMs = snap.tk;
   }
 
   const prevCd = state.countdownTimer;
@@ -1066,13 +1155,28 @@ function handleSnapshot(snap) {
       if (!state.pred.initialized) {
         state.pred.initialized = true;
         applySnapshotToKart(state.localKart, srvLocal);
+        state.pred.prevX = state.localKart.x;
+        state.pred.prevY = state.localKart.y;
+        state.pred.prevZ = state.localKart.z;
+        state.pred.prevYaw = state.localKart.yaw;
       } else {
-        const prevDisplayX = state.localKart.x - state.pred.errX;
-        const prevDisplayY = state.localKart.y - state.pred.errY;
-        const prevDisplayZ = state.localKart.z - state.pred.errZ;
-        const prevDisplayYaw = state.localKart.yaw - state.pred.errYaw;
+        const predAlpha = Math.max(0, Math.min(1, state.pred.accum / FIXED_PRED_DT));
+        const curRenderX = lerp(state.pred.prevX, state.localKart.x, predAlpha);
+        const curRenderY = lerp(state.pred.prevY, state.localKart.y, predAlpha);
+        const curRenderZ = lerp(state.pred.prevZ, state.localKart.z, predAlpha);
+        const curRenderYaw = lerpAngle(state.pred.prevYaw, state.localKart.yaw, predAlpha);
+        const prevDisplayX = curRenderX - state.pred.errX;
+        const prevDisplayY = curRenderY - state.pred.errY;
+        const prevDisplayZ = curRenderZ - state.pred.errZ;
+        const prevDisplayYaw = curRenderYaw - state.pred.errYaw;
 
-        const replay = window.KartPhysics.createKartState(srvLocal.i, srvLocal.n, srvLocal.c);
+        if (!state.pred.replayKart) {
+          state.pred.replayKart = window.KartPhysics.createKartState(srvLocal.i, srvLocal.n, srvLocal.c);
+        }
+        const replay = state.pred.replayKart;
+        replay.id = srvLocal.i;
+        replay.name = srvLocal.n;
+        replay.colorIndex = srvLocal.c;
         applySnapshotToKart(replay, srvLocal);
         replay.wheelSpin = state.localKart.wheelSpin;
 
@@ -1092,6 +1196,12 @@ function handleSnapshot(snap) {
         const dist = Math.hypot(dx, dy, dz);
 
         Object.assign(state.localKart, replay);
+        state.pred.prevX = replay.x;
+        state.pred.prevY = replay.y;
+        state.pred.prevZ = replay.z;
+        state.pred.prevYaw = replay.yaw;
+        state.pred.accum = 0;
+
         if (dist > 18) {
           state.pred.errX = 0;
           state.pred.errY = 0;
@@ -1186,6 +1296,7 @@ function handleSnapshot(snap) {
 const net = new window.EmberNet({
   onStatus: (text, isErr) => setConnBanner(text, isErr),
   onPing: (rtt) => {
+    state.pingMs = rtt;
     els.hudPing.textContent = `${rtt} ms`;
   },
   onDisconnectToMenu: () => {
@@ -1331,6 +1442,15 @@ function getKartInput() {
 }
 
 window.addEventListener('keydown', (e) => {
+  if (e.code === 'F3') {
+    e.preventDefault();
+    state.debugVisible = !state.debugVisible;
+    if (els.debugOverlay) {
+      els.debugOverlay.classList.toggle('hidden', !state.debugVisible);
+      els.debugOverlay.setAttribute('aria-hidden', state.debugVisible ? 'false' : 'true');
+    }
+    return;
+  }
   const activeTag = document.activeElement ? document.activeElement.tagName : '';
   const typing = activeTag === 'INPUT' || activeTag === 'TEXTAREA';
 
@@ -1513,12 +1633,17 @@ function buildInterpolatedFrame(nowMs, dt) {
   const karts = [];
 
   if (state.localKart) {
+    const predAlpha = state.localRespawnTimer > 0 ? 1 : Math.max(0, Math.min(1, state.pred.accum / FIXED_PRED_DT));
+    const baseX = lerp(state.pred.prevX || state.localKart.x, state.localKart.x, predAlpha);
+    const baseY = lerp(state.pred.prevY || state.localKart.y, state.localKart.y, predAlpha);
+    const baseZ = lerp(state.pred.prevZ || state.localKart.z, state.localKart.z, predAlpha);
+    const baseYaw = lerpAngle(state.pred.prevYaw ?? state.localKart.yaw, state.localKart.yaw, predAlpha);
     karts.push({
       ...state.localKart,
-      x: state.localKart.x - state.pred.errX,
-      y: state.localKart.y - state.pred.errY,
-      z: state.localKart.z - state.pred.errZ,
-      yaw: state.localKart.yaw - state.pred.errYaw,
+      x: baseX - state.pred.errX,
+      y: baseY - state.pred.errY,
+      z: baseZ - state.pred.errZ,
+      yaw: baseYaw - state.pred.errYaw,
       respawnTimer: state.localRespawnTimer,
       shieldOn: state.localShieldOn,
       spawnInvuln: state.localSpawnInvuln
@@ -1530,25 +1655,33 @@ function buildInterpolatedFrame(nowMs, dt) {
     return { karts, combat: null };
   }
 
-  const renderTime = nowMs - INTERP_DELAY_MS;
+  const renderTime = nowMs - state.interpDelayMs;
   let s0 = snaps[0];
   let s1 = snaps[snaps.length - 1];
   let alpha = 1;
+  let extrapSec = 0;
 
   if (snaps.length >= 2) {
-    for (let i = snaps.length - 1; i >= 1; i--) {
-      if (snaps[i - 1].recvTime <= renderTime && snaps[i].recvTime >= renderTime) {
-        s0 = snaps[i - 1];
-        s1 = snaps[i];
-        const span = s1.recvTime - s0.recvTime;
-        alpha = span > 0 ? Math.max(0, Math.min(1, (renderTime - s0.recvTime) / span)) : 1;
-        break;
+    if (renderTime >= s1.recvTime) {
+      // Snapshot delayed over internet: smoothly extrapolate using server velocity (capped at 85ms)
+      s0 = s1;
+      alpha = 1;
+      extrapSec = Math.min(0.085, (renderTime - s1.recvTime) / 1000);
+    } else {
+      for (let i = snaps.length - 1; i >= 1; i--) {
+        if (snaps[i - 1].recvTime <= renderTime && snaps[i].recvTime >= renderTime) {
+          s0 = snaps[i - 1];
+          s1 = snaps[i];
+          const span = s1.recvTime - s0.recvTime;
+          alpha = span > 0 ? Math.max(0, Math.min(1, (renderTime - s0.recvTime) / span)) : 1;
+          break;
+        }
       }
-    }
-    if (renderTime < snaps[0].recvTime) {
-      s0 = snaps[0];
-      s1 = snaps[0];
-      alpha = 0;
+      if (renderTime < snaps[0].recvTime) {
+        s0 = snaps[0];
+        s1 = snaps[0];
+        alpha = 0;
+      }
     }
   }
 
@@ -1566,9 +1699,9 @@ function buildInterpolatedFrame(nowMs, dt) {
       name: k1.n,
       colorIndex: k1.c,
       kartStyle: typeof k1.ks === 'number' ? k1.ks : k1.c,
-      x: k0 ? lerp(k0.x, k1.x, alpha) : k1.x,
-      y: k0 ? lerp(k0.y, k1.y, alpha) : k1.y,
-      z: k0 ? lerp(k0.z, k1.z, alpha) : k1.z,
+      x: (k0 ? lerp(k0.x, k1.x, alpha) : k1.x) + (k1.vx || 0) * extrapSec,
+      y: (k0 ? lerp(k0.y, k1.y, alpha) : k1.y) + (k1.vy || 0) * extrapSec,
+      z: (k0 ? lerp(k0.z, k1.z, alpha) : k1.z) + (k1.vz || 0) * extrapSec,
       yaw: k0 ? lerpAngle(k0.yw, k1.yw, alpha) : k1.yw,
       pitch: k0 ? lerp(k0.pt, k1.pt, alpha) : k1.pt,
       roll: k0 ? lerp(k0.rl, k1.rl, alpha) : k1.rl,
@@ -1649,23 +1782,37 @@ function frame(nowMs) {
 
     if (inPlay && state.localRespawnTimer <= 0) {
       const inp = getKartInput();
-      const wasGrounded = state.localKart.grounded;
-      const prevVy = state.localKart.vy;
-
       const sentSeq = net.sendInput(inp.throttle, inp.steer, inp.drift, inp.jump, inp.fire);
       const recordSeq = sentSeq !== null ? sentSeq : net.inputSeq;
 
-      window.KartPhysics.stepKart(state.localKart, inp, dt, renderer.mapDef);
-      if (wasGrounded && !state.localKart.grounded && state.localKart.vy > 12) {
-        sfx.play('jump');
-      }
-      if (!wasGrounded && state.localKart.grounded && prevVy < -24) {
-        renderer.addShake(0.75);
-      }
+      state.pred.accum += dt;
+      let steps = 0;
+      while (state.pred.accum >= FIXED_PRED_DT && steps < 2) {
+        state.pred.prevX = state.localKart.x;
+        state.pred.prevY = state.localKart.y;
+        state.pred.prevZ = state.localKart.z;
+        state.pred.prevYaw = state.localKart.yaw;
 
-      state.pred.pendingInputs.push({ seq: recordSeq, inp, dt });
-      if (state.pred.pendingInputs.length > 90) {
-        state.pred.pendingInputs.shift();
+        const wasGrounded = state.localKart.grounded;
+        const prevVy = state.localKart.vy;
+
+        window.KartPhysics.stepKart(state.localKart, inp, FIXED_PRED_DT, renderer.mapDef);
+        if (wasGrounded && !state.localKart.grounded && state.localKart.vy > 12) {
+          sfx.play('jump');
+        }
+        if (!wasGrounded && state.localKart.grounded && prevVy < -24) {
+          renderer.addShake(0.75);
+        }
+
+        state.pred.pendingInputs.push({ seq: recordSeq, inp, dt: FIXED_PRED_DT });
+        if (state.pred.pendingInputs.length > 90) {
+          state.pred.pendingInputs.shift();
+        }
+        state.pred.accum -= FIXED_PRED_DT;
+        steps += 1;
+      }
+      if (state.pred.accum > FIXED_PRED_DT * 2) {
+        state.pred.accum = 0;
       }
 
       const decay = Math.pow(0.0004, dt);
@@ -1689,6 +1836,37 @@ function frame(nowMs) {
     const aliveList = karts.filter((k) => (k.respawnTimer || 0) <= 0);
     renderer.updateEffects(dt, aliveList, nowMs / 1000);
     renderer.render(karts, state.playerId, dt, nowMs / 1000, combat);
+
+    state.fpsFrames += 1;
+    if (nowMs - state.fpsLastAt >= 500) {
+      state.fps = Math.round((state.fpsFrames * 1000) / (nowMs - state.fpsLastAt));
+      state.fpsFrames = 0;
+      state.fpsLastAt = nowMs;
+
+      if (!renderer.lowGraphics && !state.manualGfxOverride && state.fps > 0 && state.fps < 34) {
+        state.lowFpsStreak += 1;
+        if (state.lowFpsStreak >= 5) {
+          state.lowFpsStreak = 0;
+          state.autoLoweredGfx = true;
+          renderer.setLowGraphics(true);
+          syncLowGfxButtons();
+        }
+      } else {
+        state.lowFpsStreak = 0;
+      }
+    }
+    if (state.debugVisible && els.debugOverlay && nowMs - state.debugLastDrawAt >= 200) {
+      state.debugLastDrawAt = nowMs;
+      const stats = renderer.getDebugStats();
+      const kbps = (net.getBytesPerSec() / 1024).toFixed(1);
+      const tickStr = state.serverTickMs > 0 ? `${state.serverTickMs.toFixed(2)} ms` : 'n/a';
+      els.debugOverlay.textContent =
+        `FPS: ${state.fps}${state.autoLoweredGfx ? ' (Auto-Low)' : ''}\n` +
+        `Ping: ${state.pingMs} ms\n` +
+        `Server Tick: ${tickStr}\n` +
+        `Draw Calls: ${stats.drawCalls} (${stats.triangles} tris)\n` +
+        `Data In: ${kbps} KB/s`;
+    }
   } else {
     sfx.stopEngine();
   }
@@ -1777,6 +1955,8 @@ if (els.overlayHomePicker) {
 }
 
 function toggleLowGraphics() {
+  state.manualGfxOverride = true;
+  state.autoLoweredGfx = false;
   renderer.setLowGraphics(!renderer.lowGraphics);
   syncLowGfxButtons();
 }

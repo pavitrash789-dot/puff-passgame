@@ -284,27 +284,23 @@ function createKartVisual(colorIndex, name, isLocal) {
   const nose = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.46, 1.0), bodyMat);
   nose.position.set(0, 0.66, -1.95);
   nose.rotation.x = 0.16;
-  nose.castShadow = true;
   body.add(nose);
 
   // Front racing bumper
   const bumper = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.28, 0.36), trimMat);
   bumper.position.set(0, 0.5, -2.42);
-  bumper.castShadow = true;
   body.add(bumper);
 
   // Side pods
   for (const side of [-1, 1]) {
     const pod = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.46, 2.0), darkMat);
     pod.position.set(side * 1.15, 0.65, 0.1);
-    pod.castShadow = true;
     body.add(pod);
   }
 
   // Rear engine block + twin exhaust pipes
   const engine = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.62, 0.9), darkInkMat);
   engine.position.set(0, 0.96, 1.5);
-  engine.castShadow = true;
   body.add(engine);
 
   const flameCones = [];
@@ -336,7 +332,6 @@ function createKartVisual(colorIndex, name, isLocal) {
   const wing = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.16, 0.58), trimMat);
   wing.position.set(0, 1.74, 1.8);
   wing.rotation.x = -0.14;
-  wing.castShadow = true;
   body.add(wing);
 
   // Driver seat + steering wheel + cute cartoon racer
@@ -357,13 +352,11 @@ function createKartVisual(colorIndex, name, isLocal) {
   // Stylized cartoon driver
   const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.42, 0.68, 8), darkMat);
   torso.position.set(0, 1.35, 0.18);
-  torso.castShadow = true;
   body.add(torso);
 
   const helmetMat = new THREE.MeshStandardMaterial({ color: '#f3fae9', roughness: 0.35 });
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.46, 12, 10), helmetMat);
   head.position.set(0, 1.98, 0.12);
-  head.castShadow = true;
   body.add(head);
 
   // Helmet racing stripe & visor facing -Z
@@ -400,7 +393,6 @@ function createKartVisual(colorIndex, name, isLocal) {
 
     const wGroup = new THREE.Group();
     const tire = new THREE.Mesh(wheelGeo, tireMat);
-    tire.castShadow = true;
     const rim = new THREE.Mesh(rimGeo, rimMat);
     wGroup.add(tire);
     wGroup.add(rim);
@@ -479,7 +471,7 @@ export class KartRenderer3D {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
     this.renderer.shadowMap.enabled = !this.lowGraphics;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     this.worldGroup = new THREE.Group();
     this.scene.add(this.worldGroup);
@@ -493,11 +485,38 @@ export class KartRenderer3D {
     this.kartVisuals = new Map();
     this.projMeshes = new Map();
     this.mineMeshes = new Map();
-    this.explosions = [];
-    this.particles = [];
     this.pickupJumpBags = [];
     this.stashAssets = null;
+
+    // Instanced particle object pool (1 draw call total, zero GC)
+    this.particleCapacity = 96;
     this.particleGeo = new THREE.SphereGeometry(0.48, 6, 5);
+    this.particlePoolMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+    this.particleInstanced = new THREE.InstancedMesh(this.particleGeo, this.particlePoolMat, this.particleCapacity);
+    this.particleInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.particleInstanced.frustumCulled = false;
+    this.particleInstanced.count = 0;
+    this.scene.add(this.particleInstanced);
+    this.particleDummy = new THREE.Object3D();
+    this.particleColorTmp = new THREE.Color();
+    this.particles = [];
+
+    // Pre-allocated explosion mesh pool (zero per-hit geometry/material allocation)
+    this.expCoreGeo = new THREE.SphereGeometry(1, 10, 8);
+    this.expOuterGeo = new THREE.SphereGeometry(1.15, 10, 8);
+    this.expRingGeo = new THREE.TorusGeometry(1.1, 0.16, 6, 18);
+    this.explosionPool = [];
+    for (let i = 0; i < 6; i++) {
+      const group = new THREE.Group();
+      const core = new THREE.Mesh(this.expCoreGeo, new THREE.MeshBasicMaterial({ color: '#ffe066', transparent: true, opacity: 0.95 }));
+      const outer = new THREE.Mesh(this.expOuterGeo, new THREE.MeshBasicMaterial({ color: '#ff6a2b', transparent: true, opacity: 0.65 }));
+      const ring = new THREE.Mesh(this.expRingGeo, new THREE.MeshBasicMaterial({ color: '#ffd447', transparent: true, opacity: 0.85 }));
+      ring.rotation.x = Math.PI / 2;
+      group.add(core, outer, ring);
+      group.visible = false;
+      this.scene.add(group);
+      this.explosionPool.push({ group, core, outer, ring, active: false, radius: 12, life: 0, maxLife: 0.48 });
+    }
 
     this.sunLight = null;
     this.hemiLight = null;
@@ -538,8 +557,8 @@ export class KartRenderer3D {
     this.sunLight = new THREE.DirectionalLight('#fff8dc', 1.22);
     this.sunLight.position.set(110, 165, 90);
     this.sunLight.castShadow = !this.lowGraphics;
-    this.sunLight.shadow.mapSize.width = 2048;
-    this.sunLight.shadow.mapSize.height = 2048;
+    this.sunLight.shadow.mapSize.width = 1024;
+    this.sunLight.shadow.mapSize.height = 1024;
     this.sunLight.shadow.camera.near = 20;
     this.sunLight.shadow.camera.far = 480;
     const d = 200;
@@ -547,7 +566,7 @@ export class KartRenderer3D {
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.bias = -0.0012;
     this.scene.add(this.sunLight);
 
     // Opposite fill directional light eliminates near-black shadow faces (High & Low GFX)
@@ -556,17 +575,36 @@ export class KartRenderer3D {
     this.scene.add(fillLight);
   }
 
+  disposeObject3D(obj) {
+    if (!obj) return;
+    obj.traverse((child) => {
+      if (child.userData && child.userData.sharedStash) return;
+      if (child.geometry && (!child.geometry.userData || !child.geometry.userData._shared)) {
+        child.geometry.dispose();
+      }
+      if (child.material) {
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        for (const mat of mats) {
+          if (!mat || (mat.userData && mat.userData._shared)) continue;
+          if (mat.map && mat.map.dispose) mat.map.dispose();
+          mat.dispose();
+        }
+      }
+    });
+  }
+
   clearWorld() {
-    while (this.worldGroup.children.length > 0) {
-      const child = this.worldGroup.children[0];
-      this.worldGroup.remove(child);
-    }
-    this.animatedProps = [];
-    this.mysteryBoxMeshes = [];
     if (this.bagVisuals) {
       for (const bv of this.bagVisuals.values()) this.worldGroup.remove(bv.group);
       this.bagVisuals.clear();
     }
+    while (this.worldGroup.children.length > 0) {
+      const child = this.worldGroup.children[0];
+      this.worldGroup.remove(child);
+      this.disposeObject3D(child);
+    }
+    this.animatedProps = [];
+    this.mysteryBoxMeshes = [];
     this.bagPositions = [];
     if (this.bagDropIds) this.bagDropIds.clear();
   }
@@ -626,7 +664,6 @@ export class KartRenderer3D {
       });
       wallGeo.rotateX(-Math.PI / 2);
       const wallMesh = new THREE.Mesh(wallGeo, barrierMat);
-      wallMesh.castShadow = true;
       wallMesh.receiveShadow = true;
       this.worldGroup.add(wallMesh);
 
@@ -654,7 +691,6 @@ export class KartRenderer3D {
       for (const w of walls) {
         const m = new THREE.Mesh(new THREE.BoxGeometry(w.w, wallH, w.d), barrierMat);
         m.position.set(w.x, wallH / 2, w.z);
-        m.castShadow = true;
         m.receiveShadow = true;
         this.worldGroup.add(m);
 
@@ -743,12 +779,10 @@ export class KartRenderer3D {
           const railGeo = buildRoundedBoxGeometry(w, h, d, s.cornerR, 4, true);
           const rail = new THREE.Mesh(railGeo, railMat);
           rail.position.set(cx, s.y0, cz);
-          rail.castShadow = true;
           this.worldGroup.add(rail);
         } else {
           const rail = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), railMat);
           rail.position.set(cx, cy, cz);
-          rail.castShadow = true;
           this.worldGroup.add(rail);
         }
       } else if (s.kind === 'pillar') {
@@ -867,7 +901,6 @@ export class KartRenderer3D {
 
       const rampMesh = new THREE.Mesh(geo, [rampMat, rampSideMat]);
       rampMesh.receiveShadow = true;
-      rampMesh.castShadow = true;
       this.worldGroup.add(rampMesh);
     }
 
@@ -991,19 +1024,6 @@ export class KartRenderer3D {
   }
 
   addScenery(map) {
-    const trunkMat = new THREE.MeshLambertMaterial({ color: '#6b4528' });
-    const leafMatA = new THREE.MeshLambertMaterial({ color: '#45b842' });
-    const leafMatB = new THREE.MeshLambertMaterial({ color: '#7ce854' });
-    const stoneMat = new THREE.MeshLambertMaterial({ color: '#c4b178' });
-    const goldMat = new THREE.MeshLambertMaterial({ color: '#ffd447' });
-    const capRedMat = new THREE.MeshLambertMaterial({ color: '#ff4d79' });
-    const capPurpMat = new THREE.MeshLambertMaterial({ color: '#b07cff' });
-    const stalkMat = new THREE.MeshLambertMaterial({ color: '#fef3c7' });
-    const cyberMat = new THREE.MeshLambertMaterial({ color: '#114a40' });
-    const neonMat = new THREE.MeshBasicMaterial({ color: '#7fe0d0' });
-    const obsidianMat = new THREE.MeshLambertMaterial({ color: '#2b1e21' });
-    const lavaTipMat = new THREE.MeshBasicMaterial({ color: '#ff7b3b' });
-
     const coords = [];
     for (let x = -map.halfW - 18; x <= map.halfW + 18; x += 36) {
       coords.push([x, -map.halfD - 18], [x, map.halfD + 18]);
@@ -1012,66 +1032,106 @@ export class KartRenderer3D {
       coords.push([-map.halfW - 18, z], [map.halfW + 18, z]);
     }
 
-    coords.forEach(([tx, tz], idx) => {
-      const prop = new THREE.Group();
-      const sc = 0.9 + (idx % 3) * 0.25;
-      prop.position.set(tx, 0, tz);
-      prop.scale.setScalar(sc);
+    const n = coords.length;
+    const dummy = new THREE.Object3D();
+    const cTmp = new THREE.Color();
 
-      if (map.scenery === 'obelisks') {
-        const col = new THREE.Mesh(new THREE.BoxGeometry(3.6, 16, 3.6), stoneMat);
-        col.position.y = 8;
-        const tip = new THREE.Mesh(new THREE.ConeGeometry(2.8, 4.5, 4), goldMat);
-        tip.rotation.y = Math.PI / 4;
-        tip.position.y = 18.2;
-        prop.add(col, tip);
-      } else if (map.scenery === 'mushrooms') {
-        const stalk = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 2.0, 8, 8), stalkMat);
-        stalk.position.y = 4;
-        const cap = new THREE.Mesh(new THREE.ConeGeometry(6.2, 5.2, 10), idx % 2 === 0 ? capRedMat : capPurpMat);
-        cap.position.y = 10.2;
-        prop.add(stalk, cap);
-      } else if (map.scenery === 'pylons') {
-        const body = new THREE.Mesh(new THREE.BoxGeometry(3.2, 18, 3.2), cyberMat);
-        body.position.y = 9;
-        const band = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.2, 3.6), neonMat);
-        band.position.y = 15;
-        prop.add(body, band);
-      } else if (map.scenery === 'spires') {
-        const spire = new THREE.Mesh(new THREE.ConeGeometry(4.5, 19, 6), obsidianMat);
-        spire.position.y = 9.5;
-        const glow = new THREE.Mesh(new THREE.ConeGeometry(2.2, 5.5, 6), lavaTipMat);
-        glow.position.y = 16.5;
-        prop.add(spire, glow);
-      } else {
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.5, 6.5, 6), trunkMat);
-        trunk.position.y = 3.2;
-        const crown = new THREE.Mesh(
-          new THREE.ConeGeometry(5.5, 11, 7),
-          map.scenery === 'cypress' ? leafMatA : (idx % 2 === 0 ? leafMatA : leafMatB)
-        );
-        crown.position.y = 10.5;
-        const crownTop = new THREE.Mesh(new THREE.ConeGeometry(3.8, 7.5, 7), leafMatB);
-        crownTop.position.y = 15.2;
-        prop.add(trunk, crown, crownTop);
+    const addInstancedPart = (geo, mat, placements) => {
+      const im = new THREE.InstancedMesh(geo, mat, placements.length);
+      for (let i = 0; i < placements.length; i++) {
+        const p = placements[i];
+        dummy.position.set(p.x, p.y, p.z);
+        dummy.rotation.set(0, p.ry || 0, 0);
+        dummy.scale.setScalar(p.sc);
+        dummy.updateMatrix();
+        im.setMatrixAt(i, dummy.matrix);
+        if (p.col) {
+          cTmp.set(p.col);
+          im.setColorAt(i, cTmp);
+        }
       }
+      im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      this.worldGroup.add(im);
+    };
 
-      this.worldGroup.add(prop);
-    });
-
-    // Low-poly cartoon sky clouds
-    const cloudMat = new THREE.MeshLambertMaterial({ color: '#f4ffea' });
-    for (let i = 0; i < 10; i++) {
-      const cg = new THREE.Group();
-      const ang = (i / 10) * Math.PI * 2;
-      cg.position.set(Math.cos(ang) * 260, 72 + (i % 3) * 14, Math.sin(ang) * 200);
-      for (const [ox, oy, oz, r] of [[-5, 0, 0, 5.5], [0, 2, 0, 7.2], [5.5, 0, 0, 5.2]]) {
-        const puff = new THREE.Mesh(new THREE.SphereGeometry(r, 8, 6), cloudMat);
-        puff.position.set(ox, oy, oz);
-        cg.add(puff);
-      }
-      this.worldGroup.add(cg);
+    if (map.scenery === 'obelisks') {
+      const cols = [];
+      const tips = [];
+      coords.forEach(([tx, tz], idx) => {
+        const sc = 0.9 + (idx % 3) * 0.25;
+        cols.push({ x: tx, y: 8 * sc, z: tz, sc });
+        tips.push({ x: tx, y: 18.2 * sc, z: tz, sc, ry: Math.PI / 4 });
+      });
+      addInstancedPart(new THREE.BoxGeometry(3.6, 16, 3.6), new THREE.MeshLambertMaterial({ color: '#c4b178' }), cols);
+      addInstancedPart(new THREE.ConeGeometry(2.8, 4.5, 4), new THREE.MeshLambertMaterial({ color: '#ffd447' }), tips);
+    } else if (map.scenery === 'mushrooms') {
+      const stalks = [];
+      const caps = [];
+      coords.forEach(([tx, tz], idx) => {
+        const sc = 0.9 + (idx % 3) * 0.25;
+        stalks.push({ x: tx, y: 4 * sc, z: tz, sc });
+        caps.push({ x: tx, y: 10.2 * sc, z: tz, sc, col: idx % 2 === 0 ? '#ff4d79' : '#b07cff' });
+      });
+      addInstancedPart(new THREE.CylinderGeometry(1.4, 2.0, 8, 8), new THREE.MeshLambertMaterial({ color: '#fef3c7' }), stalks);
+      addInstancedPart(new THREE.ConeGeometry(6.2, 5.2, 10), new THREE.MeshLambertMaterial({ color: '#ffffff' }), caps);
+    } else if (map.scenery === 'pylons') {
+      const bodies = [];
+      const bands = [];
+      coords.forEach(([tx, tz], idx) => {
+        const sc = 0.9 + (idx % 3) * 0.25;
+        bodies.push({ x: tx, y: 9 * sc, z: tz, sc });
+        bands.push({ x: tx, y: 15 * sc, z: tz, sc });
+      });
+      addInstancedPart(new THREE.BoxGeometry(3.2, 18, 3.2), new THREE.MeshLambertMaterial({ color: '#114a40' }), bodies);
+      addInstancedPart(new THREE.BoxGeometry(3.6, 2.2, 3.6), new THREE.MeshBasicMaterial({ color: '#7fe0d0' }), bands);
+    } else if (map.scenery === 'spires') {
+      const spires = [];
+      const glows = [];
+      coords.forEach(([tx, tz], idx) => {
+        const sc = 0.9 + (idx % 3) * 0.25;
+        spires.push({ x: tx, y: 9.5 * sc, z: tz, sc });
+        glows.push({ x: tx, y: 16.5 * sc, z: tz, sc });
+      });
+      addInstancedPart(new THREE.ConeGeometry(4.5, 19, 6), new THREE.MeshLambertMaterial({ color: '#2b1e21' }), spires);
+      addInstancedPart(new THREE.ConeGeometry(2.2, 5.5, 6), new THREE.MeshBasicMaterial({ color: '#ff7b3b' }), glows);
+    } else {
+      const trunks = [];
+      const crowns = [];
+      const tops = [];
+      coords.forEach(([tx, tz], idx) => {
+        const sc = 0.9 + (idx % 3) * 0.25;
+        trunks.push({ x: tx, y: 3.2 * sc, z: tz, sc });
+        const cCol = map.scenery === 'cypress' ? '#45b842' : (idx % 2 === 0 ? '#45b842' : '#7ce854');
+        crowns.push({ x: tx, y: 10.5 * sc, z: tz, sc, col: cCol });
+        tops.push({ x: tx, y: 15.2 * sc, z: tz, sc });
+      });
+      addInstancedPart(new THREE.CylinderGeometry(1.1, 1.5, 6.5, 6), new THREE.MeshLambertMaterial({ color: '#6b4528' }), trunks);
+      addInstancedPart(new THREE.ConeGeometry(5.5, 11, 7), new THREE.MeshLambertMaterial({ color: '#ffffff' }), crowns);
+      addInstancedPart(new THREE.ConeGeometry(3.8, 7.5, 7), new THREE.MeshLambertMaterial({ color: '#7ce854' }), tops);
     }
+
+    // Instanced low-poly cartoon sky clouds (1 draw call for all 30 cloud puffs)
+    const cloudMat = new THREE.MeshLambertMaterial({ color: '#f4ffea' });
+    const cloudGeo = new THREE.SphereGeometry(1, 7, 5);
+    const cloudInst = new THREE.InstancedMesh(cloudGeo, cloudMat, 30);
+    let ci = 0;
+    for (let i = 0; i < 10; i++) {
+      const ang = (i / 10) * Math.PI * 2;
+      const cx = Math.cos(ang) * 260;
+      const cy = 72 + (i % 3) * 14;
+      const cz = Math.sin(ang) * 200;
+      for (const [ox, oy, oz, r] of [[-5, 0, 0, 5.5], [0, 2, 0, 7.2], [5.5, 0, 0, 5.2]]) {
+        dummy.position.set(cx + ox, cy + oy, cz + oz);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.setScalar(r);
+        dummy.updateMatrix();
+        cloudInst.setMatrixAt(ci++, dummy.matrix);
+      }
+    }
+    cloudInst.instanceMatrix.needsUpdate = true;
+    this.worldGroup.add(cloudInst);
+    void n;
   }
 
   ensureKartVisual(kart, isLocal) {
@@ -1081,6 +1141,8 @@ export class KartRenderer3D {
       if (vis) {
         this.scene.remove(vis.root);
         this.scene.remove(vis.shadowDisc);
+        this.disposeObject3D(vis.root);
+        this.disposeObject3D(vis.shadowDisc);
       }
       vis = createKartVisual(styleIdx, kart.name, isLocal);
       vis.styleIdx = styleIdx;
@@ -1095,25 +1157,34 @@ export class KartRenderer3D {
     for (const vis of this.kartVisuals.values()) {
       this.scene.remove(vis.root);
       this.scene.remove(vis.shadowDisc);
+      this.disposeObject3D(vis.root);
+      this.disposeObject3D(vis.shadowDisc);
     }
     this.kartVisuals.clear();
-    for (const m of this.projMeshes.values()) this.scene.remove(m);
+    for (const m of this.projMeshes.values()) {
+      this.scene.remove(m);
+      this.disposeObject3D(m);
+    }
     this.projMeshes.clear();
-    for (const m of this.mineMeshes.values()) this.scene.remove(m);
+    for (const m of this.mineMeshes.values()) {
+      this.scene.remove(m);
+      this.disposeObject3D(m);
+    }
     this.mineMeshes.clear();
-    for (const ex of this.explosions) this.scene.remove(ex.group);
-    this.explosions = [];
+    for (const ex of this.explosionPool) {
+      ex.active = false;
+      ex.group.visible = false;
+    }
     for (const jb of this.pickupJumpBags) this.scene.remove(jb.group);
     this.pickupJumpBags = [];
     for (const bv of this.bagVisuals.values()) this.worldGroup.remove(bv.group);
     this.bagVisuals.clear();
     this.bagPositions = [];
     this.bagDropIds.clear();
-    for (const pt of this.particles) {
-      this.scene.remove(pt.mesh);
-      pt.mesh.material.dispose();
-    }
     this.particles = [];
+    if (this.particleInstanced) {
+      this.particleInstanced.count = 0;
+    }
   }
 
   getStashBagAssets() {
@@ -1403,31 +1474,16 @@ export class KartRenderer3D {
   }
 
   spawnExplosion(x, y, z, radius = 12) {
-    const group = new THREE.Group();
-    group.position.set(x, y, z);
+    let slot = this.explosionPool.find((e) => !e.active);
+    if (!slot) slot = this.explosionPool[0];
+    slot.active = true;
+    slot.radius = radius;
+    slot.life = 0.48;
+    slot.maxLife = 0.48;
+    slot.group.position.set(x, y, z);
+    slot.group.visible = true;
 
-    const core = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 12, 10),
-      new THREE.MeshBasicMaterial({ color: '#ffe066', transparent: true, opacity: 0.95 })
-    );
-    const outer = new THREE.Mesh(
-      new THREE.SphereGeometry(1.15, 12, 10),
-      new THREE.MeshBasicMaterial({ color: '#ff6a2b', transparent: true, opacity: 0.65 })
-    );
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(1.1, 0.16, 6, 20),
-      new THREE.MeshBasicMaterial({ color: '#ffd447', transparent: true, opacity: 0.85 })
-    );
-    ring.rotation.x = Math.PI / 2;
-
-    group.add(core);
-    group.add(outer);
-    group.add(ring);
-    this.scene.add(group);
-
-    this.explosions.push({ group, core, outer, ring, radius, life: 0.48, maxLife: 0.48 });
-
-    const sparkCount = this.lowGraphics ? 10 : 22;
+    const sparkCount = this.lowGraphics ? 8 : 16;
     for (let i = 0; i < sparkCount; i++) {
       const ang = Math.random() * Math.PI * 2;
       const spd = 10 + Math.random() * 22;
@@ -1444,14 +1500,9 @@ export class KartRenderer3D {
   }
 
   spawnParticle(x, y, z, vx, vy, vz, color, scale = 1, life = 0.45) {
-    const cap = this.lowGraphics ? 35 : 90;
+    const cap = this.lowGraphics ? 35 : this.particleCapacity;
     if (this.particles.length >= cap) return;
-    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9 });
-    const mesh = new THREE.Mesh(this.particleGeo, mat);
-    mesh.position.set(x, y, z);
-    mesh.scale.setScalar(scale);
-    this.scene.add(mesh);
-    this.particles.push({ mesh, vx, vy, vz, life, maxLife: life, baseScale: scale });
+    this.particles.push({ x, y, z, vx, vy, vz, color, life, maxLife: life, baseScale: scale });
   }
 
   addShake(amount) {
@@ -1537,15 +1588,13 @@ export class KartRenderer3D {
       }
     }
 
-    for (let i = this.explosions.length - 1; i >= 0; i--) {
-      const ex = this.explosions[i];
+    for (let i = 0; i < this.explosionPool.length; i++) {
+      const ex = this.explosionPool[i];
+      if (!ex.active) continue;
       ex.life -= dt;
       if (ex.life <= 0) {
-        this.scene.remove(ex.group);
-        ex.core.material.dispose();
-        ex.outer.material.dispose();
-        ex.ring.material.dispose();
-        this.explosions.splice(i, 1);
+        ex.active = false;
+        ex.group.visible = false;
         continue;
       }
       const t = 1 - ex.life / ex.maxLife;
@@ -1601,21 +1650,33 @@ export class KartRenderer3D {
       }
     }
 
+    const dummy = this.particleDummy;
+    const cTmp = this.particleColorTmp;
+    let activeIdx = 0;
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const pt = this.particles[i];
       pt.life -= dt;
       if (pt.life <= 0) {
-        this.scene.remove(pt.mesh);
-        pt.mesh.material.dispose();
         this.particles.splice(i, 1);
         continue;
       }
-      pt.mesh.position.x += pt.vx * dt;
-      pt.mesh.position.y += pt.vy * dt;
-      pt.mesh.position.z += pt.vz * dt;
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.z += pt.vz * dt;
       const ratio = pt.life / pt.maxLife;
-      pt.mesh.material.opacity = ratio * 0.85;
-      pt.mesh.scale.setScalar(pt.baseScale * (0.4 + (1 - ratio) * 1.1));
+      const sc = pt.baseScale * (0.4 + (1 - ratio) * 1.1) * Math.min(1, ratio * 2.2);
+      dummy.position.set(pt.x, pt.y, pt.z);
+      dummy.scale.setScalar(sc);
+      dummy.updateMatrix();
+      this.particleInstanced.setMatrixAt(activeIdx, dummy.matrix);
+      cTmp.set(pt.color);
+      this.particleInstanced.setColorAt(activeIdx, cTmp);
+      activeIdx += 1;
+    }
+    this.particleInstanced.count = activeIdx;
+    if (activeIdx > 0) {
+      this.particleInstanced.instanceMatrix.needsUpdate = true;
+      if (this.particleInstanced.instanceColor) this.particleInstanced.instanceColor.needsUpdate = true;
     }
   }
 
@@ -1714,6 +1775,7 @@ export class KartRenderer3D {
     for (const [id, mesh] of this.projMeshes.entries()) {
       if (!activeProjIds.has(id)) {
         this.scene.remove(mesh);
+        this.disposeObject3D(mesh);
         this.projMeshes.delete(id);
       }
     }
@@ -1749,6 +1811,7 @@ export class KartRenderer3D {
     for (const [id, mesh] of this.mineMeshes.entries()) {
       if (!activeMineIds.has(id)) {
         this.scene.remove(mesh);
+        this.disposeObject3D(mesh);
         this.mineMeshes.delete(id);
       }
     }
@@ -1920,7 +1983,17 @@ export class KartRenderer3D {
     }
 
     this.renderer.render(this.scene, this.camera);
+    this.lastRenderStats = {
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      geometries: this.renderer.info.memory.geometries,
+      textures: this.renderer.info.memory.textures
+    };
     this.renderMinimap(karts, localKartId, combat);
+  }
+
+  getDebugStats() {
+    return this.lastRenderStats || { drawCalls: 0, triangles: 0, geometries: 0, textures: 0 };
   }
 
   renderMinimap(karts, localKartId, combat = null) {
@@ -2055,7 +2128,7 @@ export class KartRenderer3D {
     const w = Math.max(1, stage ? stage.clientWidth : window.innerWidth);
     const h = Math.max(1, stage ? stage.clientHeight : window.innerHeight);
 
-    const dpr = this.lowGraphics ? 1.0 : Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = this.lowGraphics ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
@@ -2106,6 +2179,15 @@ export class HomeKartPreview {
     if (this.kartVis) {
       this.scene.remove(this.kartVis.root);
       this.scene.remove(this.kartVis.shadowDisc);
+      this.kartVis.root.traverse((ch) => {
+        if (ch.geometry) ch.geometry.dispose();
+        if (ch.material) {
+          const ms = Array.isArray(ch.material) ? ch.material : [ch.material];
+          ms.forEach((m) => m && m.dispose());
+        }
+      });
+      if (this.kartVis.shadowDisc.geometry) this.kartVis.shadowDisc.geometry.dispose();
+      if (this.kartVis.shadowDisc.material) this.kartVis.shadowDisc.material.dispose();
     }
     this.kartVis = createKartVisual(this.styleIdx, '', false);
     this.kartVis.shadowDisc.position.y = 0.02;

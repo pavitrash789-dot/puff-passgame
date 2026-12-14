@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Puff &amp; Pass — 3D Kart Battle Arena</title>
-  <link rel="stylesheet" href="style.css?v=15" />
+  <link rel="stylesheet" href="style.css?v=16" />
 </head>
 <body>
   <div id="app">
@@ -292,6 +292,9 @@
         <!-- Live Kill Feed -->
         <div id="kill-feed" class="kill-feed" aria-live="polite"></div>
 
+        <!-- F3 Performance Debug Overlay -->
+        <div id="debug-overlay" class="debug-overlay hidden" aria-hidden="true"></div>
+
         <!-- Stash Bag Collection Card (collector only, top-center, clear of road) -->
         <div id="stash-reveal-card" class="stash-reveal-card hidden" aria-hidden="true">
           <div id="stash-bag-stage" class="stash-bag-stage">
@@ -512,8 +515,8 @@
     </section>
   </div>
 
-  <script src="kartPhysics.js?v=14"></script>
-  <script src="net.js?v=14"></script>
-  <script type="module" src="game.js?v=14"></script>
+  <script src="kartPhysics.js?v=16"></script>
+  <script src="net.js?v=16"></script>
+  <script type="module" src="game.js?v=16"></script>
 </body>
 </html>

@@ -33,12 +33,13 @@ class Room {
     this.tokenToPlayerId = new Map(); // sessionToken -> playerId
 
     this.sim = null;
-    this.tickInterval = null;
-    this.snapshotInterval = null;
+    this.loopTimer = null;
     this.inactivityTimer = null;
 
-    this.lastTickTime = Date.now();
+    this.lastTickTime = performance.now();
+    this.lastTickMs = 0;
     this.accumulator = 0;
+    this.snapAccum = 0;
     this.destroyed = false;
 
     this.touchActivity();
@@ -137,6 +138,9 @@ class Room {
 
     if (this.sim) {
       this.sim.setPlayerConnected(player.id, true);
+      if (typeof this.sim.forceNextFullSnapshot === 'function') {
+        this.sim.forceNextFullSnapshot();
+      }
     }
 
     this.sendTo(player, {
@@ -153,6 +157,7 @@ class Room {
     } else if (this.sim) {
       this.sendTo(player, {
         type: 'game_started',
+        isSolo: this.isSolo,
         roomId: this.id,
         hostId: this.hostId,
         bestWave: this.bestWave,
@@ -300,7 +305,8 @@ class Room {
     this.sendTo(soloPlayer, {
       type: 'game_started',
       isSolo: true,
-      roomId: null,
+      roomId: this.id,
+      sessionToken: soloPlayer.sessionToken,
       playerId: soloPlayer.id,
       colorIndex: soloPlayer.colorIndex,
       kartStyle: soloPlayer.kartStyle,
@@ -359,6 +365,7 @@ class Room {
       if (wave > this.bestWave) {
         this.bestWave = wave;
       }
+      this.stopLoops();
       this.broadcast(this.buildGameOverPayload());
     }
   }
@@ -442,43 +449,69 @@ class Room {
     }
   }
 
+  hasConnectedPlayer() {
+    for (const p of this.players.values()) {
+      if (p.connected && p.ws && p.ws.readyState === WebSocket.OPEN) return true;
+    }
+    return false;
+  }
+
   startLoops() {
     this.stopLoops();
-    this.lastTickTime = Date.now();
+    this.lastTickTime = performance.now();
     this.accumulator = 0;
+    this.snapAccum = 0;
 
     const fixedStep = 1 / config.TICK_RATE;
+    const snapStep = 1 / config.SNAPSHOT_RATE;
 
-    // 30Hz authoritative fixed-timestep simulation loop
-    this.tickInterval = setInterval(() => {
+    // Single non-overlapping 30Hz fixed-timestep loop + 20Hz snapshot broadcast
+    const stepCycle = () => {
       if (this.destroyed || !this.sim) return;
-      const now = Date.now();
+
+      const now = performance.now();
       const frameDt = Math.min(config.MAX_DT, Math.max(0, (now - this.lastTickTime) / 1000));
       this.lastTickTime = now;
-      this.accumulator += frameDt;
 
-      while (this.accumulator >= fixedStep) {
-        this.sim.step(fixedStep);
-        this.accumulator -= fixedStep;
+      if (this.hasConnectedPlayer()) {
+        this.accumulator += frameDt;
+        let substeps = 0;
+        while (this.accumulator >= fixedStep && substeps < 2) {
+          const t0 = performance.now();
+          this.sim.step(fixedStep);
+          this.lastTickMs = performance.now() - t0;
+          this.accumulator -= fixedStep;
+          substeps += 1;
+        }
+        if (this.accumulator > fixedStep * 2) {
+          this.accumulator = 0;
+        }
+
+        this.snapAccum += frameDt;
+        if (this.snapAccum >= snapStep && !this.destroyed && this.sim) {
+          this.snapAccum %= snapStep;
+          const snap = this.sim.buildSnapshot();
+          snap.tk = Math.round(this.lastTickMs * 100) / 100;
+          this.broadcast(snap);
+        }
+      } else {
+        this.accumulator = 0;
+        this.snapAccum = 0;
       }
-    }, config.TICK_MS);
 
-    // 20Hz compact snapshot broadcast loop
-    this.snapshotInterval = setInterval(() => {
-      if (this.destroyed || !this.sim) return;
-      const snap = this.sim.buildSnapshot();
-      this.broadcast(snap);
-    }, config.SNAPSHOT_MS);
+      if (!this.destroyed && this.sim) {
+        const nextDelay = Math.max(4, config.TICK_MS - (performance.now() - now));
+        this.loopTimer = setTimeout(stepCycle, nextDelay);
+      }
+    };
+
+    this.loopTimer = setTimeout(stepCycle, config.TICK_MS);
   }
 
   stopLoops() {
-    if (this.tickInterval) {
-      clearInterval(this.tickInterval);
-      this.tickInterval = null;
-    }
-    if (this.snapshotInterval) {
-      clearInterval(this.snapshotInterval);
-      this.snapshotInterval = null;
+    if (this.loopTimer) {
+      clearTimeout(this.loopTimer);
+      this.loopTimer = null;
     }
   }
 

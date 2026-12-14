@@ -47,6 +47,12 @@ class GameSimulation {
 
     this.boxes = [];
     this.pendingBagSpawns = [];
+    this.snapSeq = 0;
+    this.forceFullNext = true;
+    this.lastKartSnap = new Map();
+    this.lastBoxesSig = '';
+    this.lastMetaSnap = { ph: null, mp: null, cd: null, tl: null, hadPr: false, hadMn: false };
+    this.botSolids = (this.mapDef.solids || []).filter((s) => s.kind !== 'rail');
 
     const spawns = this.mapDef.spawns;
     const usedColors = new Set();
@@ -76,6 +82,9 @@ class GameSimulation {
       kart.aiStuckTimer = 0;
       kart.aiReverseTimer = 0;
       kart.aiRetargetTimer = 0;
+      kart.aiTickToggle = idx % 2;
+      kart.aiCachedSteer = 0;
+      kart.aiCachedDrift = false;
       this.players.set(id, kart);
     };
 
@@ -271,6 +280,12 @@ class GameSimulation {
   spawnInitialBags() {
     this.boxes = [];
     this.pendingBagSpawns = [];
+    this.snapSeq = 0;
+    this.forceFullNext = true;
+    this.lastKartSnap = new Map();
+    this.lastBoxesSig = '';
+    this.lastMetaSnap = { ph: null, mp: null, cd: null, tl: null, hadPr: false, hadMn: false };
+    this.botSolids = (this.mapDef.solids || []).filter((s) => s.kind !== 'rail');
     const maxBags = config.STASH_MAX_BAGS || 8;
     for (let i = 0; i < maxBags; i++) {
       const spot = this.findSafeStashSpot(null, config.STASH_START_MIN_GAP || 66, 14);
@@ -525,6 +540,19 @@ class GameSimulation {
     }
   }
 
+  isBotPointBlocked(x, y, z, radius) {
+    const map = this.mapDef;
+    if (KartPhysics.isPointOutsideArena(map, x, z, radius)) return true;
+    for (let i = 0; i < this.botSolids.length; i++) {
+      const s = this.botSolids[i];
+      if (y < s.y0 || y >= s.y1) continue;
+      if (x + radius > s.x0 && x - radius < s.x1 && z + radius > s.z0 && z - radius < s.z1) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   updateBotInput(bot, dt) {
     const fx = -Math.sin(bot.yaw);
     const fz = -Math.cos(bot.yaw);
@@ -553,7 +581,8 @@ class GameSimulation {
       bot.aiStuckTimer = 0;
     }
 
-    // Find nearest alive rival kart
+    // Run full target search + obstacle check at 15Hz (every 2nd tick) to save server CPU
+    bot.aiTickToggle = (bot.aiTickToggle + 1) & 1;
     let nearestRival = null;
     let nearestRivalD2 = Infinity;
     for (const other of this.players.values()) {
@@ -567,84 +596,84 @@ class GameSimulation {
       }
     }
 
-    // Target either a Mystery Box (if unarmed) or nearest rival (if armed)
-    let tx = 0;
-    let tz = 0;
-    let hasGoal = false;
-    let bestBox = null;
+    if (bot.aiTickToggle === 0) {
+      let tx = 0;
+      let tz = 0;
+      let hasGoal = false;
+      let bestBox = null;
 
-    if (!bot.weaponId) {
-      let bestScore = Infinity;
-      for (const b of this.boxes) {
-        const dx = b.x - bot.x;
-        const dz = b.z - bot.z;
-        const dyPenalty = Math.abs(b.y - bot.y) > 4 ? 5500 : 0;
-        const sc = dx * dx + dz * dz + dyPenalty;
-        if (sc < bestScore) {
-          bestScore = sc;
-          bestBox = b;
+      if (!bot.weaponId) {
+        let bestScore = Infinity;
+        for (const b of this.boxes) {
+          const dx = b.x - bot.x;
+          const dz = b.z - bot.z;
+          const dyPenalty = Math.abs(b.y - bot.y) > 4 ? 5500 : 0;
+          const sc = dx * dx + dz * dz + dyPenalty;
+          if (sc < bestScore) {
+            bestScore = sc;
+            bestBox = b;
+          }
+        }
+        if (bestBox) {
+          tx = bestBox.x;
+          tz = bestBox.z;
+          hasGoal = true;
         }
       }
-      if (bestBox) {
-        tx = bestBox.x;
-        tz = bestBox.z;
+
+      if (!hasGoal && nearestRival) {
+        tx = nearestRival.x;
+        tz = nearestRival.z;
         hasGoal = true;
       }
-    }
 
-    if (!hasGoal && nearestRival) {
-      tx = nearestRival.x;
-      tz = nearestRival.z;
-      hasGoal = true;
-    }
-
-    // If target is on a different height level and far away, guide bot into closest ramp run-up
-    const goalY = (!bot.weaponId && bestBox) ? bestBox.y : (nearestRival ? nearestRival.y : 0);
-    if (hasGoal && Math.abs(bot.y) < 3 && goalY > 7) {
-      let bestRampD2 = Infinity;
-      for (const r of this.mapDef.ramps) {
-        const midX = (r.x0 + r.x1) / 2;
-        const midZ = (r.z0 + r.z1) / 2;
-        const inLaneX = bot.x >= r.x0 + 2 && bot.x <= r.x1 - 2;
-        const inLaneZ = bot.z >= r.z0 + 2 && bot.z <= r.z1 - 2;
-        let rcx = midX;
-        let rcz = midZ;
-        if (r.dir === 'z+' || r.dir === 'z-') {
-          rcz = inLaneX ? (r.dir === 'z+' ? r.z1 + 4 : r.z0 - 4) : (r.dir === 'z+' ? r.z0 - 7 : r.z1 + 7);
-        } else {
-          rcx = inLaneZ ? (r.dir === 'x+' ? r.x1 + 4 : r.x0 - 4) : (r.dir === 'x+' ? r.x0 - 7 : r.x1 + 7);
-        }
-        const d2 = (rcx - bot.x) ** 2 + (rcz - bot.z) ** 2;
-        if (d2 < bestRampD2) {
-          bestRampD2 = d2;
-          tx = rcx;
-          tz = rcz;
+      const goalY = (!bot.weaponId && bestBox) ? bestBox.y : (nearestRival ? nearestRival.y : 0);
+      if (hasGoal && Math.abs(bot.y) < 3 && goalY > 7) {
+        let bestRampD2 = Infinity;
+        for (const r of this.mapDef.ramps) {
+          const midX = (r.x0 + r.x1) / 2;
+          const midZ = (r.z0 + r.z1) / 2;
+          const inLaneX = bot.x >= r.x0 + 2 && bot.x <= r.x1 - 2;
+          const inLaneZ = bot.z >= r.z0 + 2 && bot.z <= r.z1 - 2;
+          let rcx = midX;
+          let rcz = midZ;
+          if (r.dir === 'z+' || r.dir === 'z-') {
+            rcz = inLaneX ? (r.dir === 'z+' ? r.z1 + 4 : r.z0 - 4) : (r.dir === 'z+' ? r.z0 - 7 : r.z1 + 7);
+          } else {
+            rcx = inLaneZ ? (r.dir === 'x+' ? r.x1 + 4 : r.x0 - 4) : (r.dir === 'x+' ? r.x0 - 7 : r.x1 + 7);
+          }
+          const d2 = (rcx - bot.x) ** 2 + (rcz - bot.z) ** 2;
+          if (d2 < bestRampD2) {
+            bestRampD2 = d2;
+            tx = rcx;
+            tz = rcz;
+          }
         }
       }
-    }
 
-    const dx = tx - bot.x;
-    const dz = tz - bot.z;
-    const dist = Math.hypot(dx, dz) || 1;
-    const forwardDot = (fx * dx + fz * dz) / dist;
-    const rightDot = (rx * dx + rz * dz) / dist;
+      const dx = tx - bot.x;
+      const dz = tz - bot.z;
+      const dist = Math.hypot(dx, dz) || 1;
+      const rightDot = (rx * dx + rz * dz) / dist;
+      let steer = clamp(-rightDot * 2.1, -1, 1);
 
-    let steer = clamp(-rightDot * 2.1, -1, 1);
+      const probeX = bot.x + fx * 11;
+      const probeZ = bot.z + fz * 11;
+      if (this.isBotPointBlocked(probeX, bot.y + 1.0, probeZ, 1.6)) {
+        const leftOpen = !this.isBotPointBlocked(bot.x + (fx - rx * 0.55) * 11, bot.y + 1.0, bot.z + (fz - rz * 0.55) * 11, 1.4);
+        const rightOpen = !this.isBotPointBlocked(bot.x + (fx + rx * 0.55) * 11, bot.y + 1.0, bot.z + (fz + rz * 0.55) * 11, 1.4);
+        if (leftOpen && !rightOpen) steer = 1;
+        else if (rightOpen && !leftOpen) steer = -1;
+        else steer = bot.aiTurnBias;
+      }
 
-    // Dual-whisker obstacle avoidance along rounded corners & curved arena walls
-    const probeX = bot.x + fx * 11;
-    const probeZ = bot.z + fz * 11;
-    if (KartPhysics.isPointSolid3D(this.mapDef, probeX, bot.y + 1.0, probeZ, 1.6)) {
-      const leftOpen = !KartPhysics.isPointSolid3D(this.mapDef, bot.x + (fx - rx * 0.55) * 11, bot.y + 1.0, bot.z + (fz - rz * 0.55) * 11, 1.4);
-      const rightOpen = !KartPhysics.isPointSolid3D(this.mapDef, bot.x + (fx + rx * 0.55) * 11, bot.y + 1.0, bot.z + (fz + rz * 0.55) * 11, 1.4);
-      if (leftOpen && !rightOpen) steer = 1;
-      else if (rightOpen && !leftOpen) steer = -1;
-      else steer = bot.aiTurnBias;
+      bot.aiCachedSteer = steer;
+      bot.aiCachedDrift = Math.abs(rightDot) > 0.65 && bot.speed > 26;
     }
 
     bot.input.throttle = 1;
-    bot.input.steer = steer;
-    bot.input.drift = Math.abs(rightDot) > 0.65 && bot.speed > 26;
+    bot.input.steer = bot.aiCachedSteer;
+    bot.input.drift = bot.aiCachedDrift;
     bot.input.jump = false;
     bot.input.fire = false;
 
@@ -975,10 +1004,18 @@ class GameSimulation {
     }
   }
 
-  buildSnapshot() {
+  forceNextFullSnapshot() {
+    this.forceFullNext = true;
+  }
+
+  buildSnapshot(forceFull = false) {
+    const isFull = Boolean(forceFull || this.forceFullNext || this.snapSeq === 0 || (this.snapSeq % 40) === 0);
+    this.forceFullNext = false;
+    this.snapSeq += 1;
+
     const kartsArr = [];
     for (const k of this.players.values()) {
-      kartsArr.push({
+      const fullKart = {
         i: k.id,
         n: k.name,
         c: k.colorIndex,
@@ -1012,10 +1049,36 @@ class GameSimulation {
         cn: k.connected ? 1 : 0,
         bo: k.isBot ? 1 : 0,
         sq: k.lastAckSeq
-      });
+      };
+
+      const prev = this.lastKartSnap.get(k.id);
+      if (isFull || !prev) {
+        kartsArr.push(fullKart);
+      } else {
+        const delta = { i: k.id };
+        let changed = false;
+        for (const key of Object.keys(fullKart)) {
+          if (key === 'i') continue;
+          if (fullKart[key] !== prev[key]) {
+            delta[key] = fullKart[key];
+            changed = true;
+          }
+        }
+        if (changed) kartsArr.push(delta);
+      }
+      this.lastKartSnap.set(k.id, fullKart);
+    }
+
+    // Prune disconnected/removed karts from delta cache
+    for (const id of this.lastKartSnap.keys()) {
+      if (!this.players.has(id)) this.lastKartSnap.delete(id);
     }
 
     const boxesArr = this.boxes.map((b) => [b.id, round2(b.x), round2(b.y), round2(b.z)]);
+    const boxesSig = boxesArr.map((b) => b[0]).join(',');
+    const sendBoxes = isFull || boxesSig !== this.lastBoxesSig;
+    this.lastBoxesSig = boxesSig;
+
     const projArr = this.projectiles.map((p) => [
       p.id,
       PROJ_KIND_CODE[p.kind] || 0,
@@ -1036,19 +1099,45 @@ class GameSimulation {
     const ev = this.events;
     this.events = [];
 
-    return {
+    const tlVal = Math.max(0, Math.ceil(this.timeRemaining));
+    const cdVal = round2(this.countdownTimer);
+    const snap = {
       t: 's',
-      ts: Date.now(),
-      ph: this.phase,
-      mp: this.mapId,
-      cd: round2(this.countdownTimer),
-      tl: Math.max(0, Math.ceil(this.timeRemaining)),
-      k: kartsArr,
-      bx: boxesArr,
-      pr: projArr,
-      mn: minesArr,
-      ev
+      ts: Date.now()
     };
+
+    if (isFull) {
+      snap.f = 1;
+      snap.ph = this.phase;
+      snap.mp = this.mapId;
+      snap.cd = cdVal;
+      snap.tl = tlVal;
+      snap.k = kartsArr;
+      snap.bx = boxesArr;
+      snap.pr = projArr;
+      snap.mn = minesArr;
+      snap.ev = ev;
+    } else {
+      snap.d = 1;
+      if (this.phase !== this.lastMetaSnap.ph) snap.ph = this.phase;
+      if (this.mapId !== this.lastMetaSnap.mp) snap.mp = this.mapId;
+      if (cdVal !== this.lastMetaSnap.cd) snap.cd = cdVal;
+      if (tlVal !== this.lastMetaSnap.tl) snap.tl = tlVal;
+      if (kartsArr.length > 0) snap.k = kartsArr;
+      if (sendBoxes) snap.bx = boxesArr;
+      if (projArr.length > 0 || this.lastMetaSnap.hadPr) snap.pr = projArr;
+      if (minesArr.length > 0 || this.lastMetaSnap.hadMn) snap.mn = minesArr;
+      if (ev.length > 0) snap.ev = ev;
+    }
+
+    this.lastMetaSnap.ph = this.phase;
+    this.lastMetaSnap.mp = this.mapId;
+    this.lastMetaSnap.cd = cdVal;
+    this.lastMetaSnap.tl = tlVal;
+    this.lastMetaSnap.hadPr = projArr.length > 0;
+    this.lastMetaSnap.hadMn = minesArr.length > 0;
+
+    return snap;
   }
 }
 
