@@ -7,6 +7,7 @@ RUN npm ci --omit=dev
 
 COPY server ./server
 COPY client ./client
+COPY public ./public
 
 ENV NODE_ENV=production
 EXPOSE 3001
