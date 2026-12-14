@@ -1,1610 +1,1036 @@
-// Authoritative game simulation for Puff & Pass.
-// Runs at fixed 30Hz ticks on the server; clients only send movement inputs and upgrade picks.
+// Authoritative 3D Kart Battle Arena Simulation for Puff & Pass (Phase 3).
+// Runs at fixed 30Hz ticks: kart movement, mystery boxes, 6 weapons, explosions, and 3s respawn.
 
 const config = require('./config');
+const KartPhysics = require('../client/kartPhysics');
 
-const ENEMY_TYPE_TO_CODE = {
-  slime: 0,
-  bat: 1,
-  archer: 2,
-  orc: 3,
-  boss: 4
-};
-
-// Upgrade catalog. Effects scale by rarity multiplier (1, 1.6, 2.5).
-const UPGRADE_DEFS = [
-  {
-    id: 'sharpened_edge',
-    name: 'Sharpened Edge',
-    coopOnly: false,
-    formatDesc: (m) => `+${Math.round(22 * m)}% weapon damage`,
-    apply: (p, m) => { p.damageMult += 0.22 * m; }
-  },
-  {
-    id: 'rapid_fire',
-    name: 'Rapid Fire',
-    coopOnly: false,
-    formatDesc: (m) => `+${Math.round(18 * m)}% attack speed`,
-    apply: (p, m) => { p.fireRateMult += 0.18 * m; }
-  },
-  {
-    id: 'swift_boots',
-    name: 'Swift Boots',
-    coopOnly: false,
-    formatDesc: (m) => `+${Math.round(14 * m)}% move speed`,
-    apply: (p, m) => { p.speedMult += 0.14 * m; }
-  },
-  {
-    id: 'aegis',
-    name: 'Aegis',
-    coopOnly: false,
-    formatDesc: (m) => `Absorb next ${Math.round(2 * m)} hits`,
-    apply: (p, m) => { p.shieldPips += Math.round(2 * m); }
-  },
-  {
-    id: 'vampire',
-    name: 'Vampire',
-    coopOnly: false,
-    formatDesc: (m) => `Heal ${Math.round(3 * m)} HP per kill`,
-    apply: (p, m) => { p.vampireHeal += Math.round(3 * m); }
-  },
-  {
-    id: 'multi_shot',
-    name: 'Multi-shot',
-    coopOnly: false,
-    formatDesc: (m) => {
-      const n = m >= 2.4 ? 3 : m >= 1.5 ? 2 : 1;
-      return `+${n} extra projectile${n > 1 ? 's' : ''} in spread`;
-    },
-    apply: (p, m) => {
-      const n = m >= 2.4 ? 3 : m >= 1.5 ? 2 : 1;
-      p.extraShots += n;
-    }
-  },
-  {
-    id: 'explosive_hits',
-    name: 'Explosive Hits',
-    coopOnly: false,
-    formatDesc: (m) => `Kills explode for ${Math.round(30 * m)} AoE damage`,
-    apply: (p, m) => { p.explosiveDmg += Math.round(30 * m); }
-  },
-  {
-    id: 'magnet',
-    name: 'Magnet',
-    coopOnly: false,
-    formatDesc: (m) => `+${Math.round(60 * m)} heart pickup range`,
-    apply: (p, m) => { p.pickupRangeBonus += Math.round(60 * m); }
-  },
-  {
-    id: 'tough_skin',
-    name: 'Tough Skin',
-    coopOnly: false,
-    formatDesc: (m) => `+${Math.round(25 * m)} max HP and heal it`,
-    apply: (p, m) => {
-      const bonus = Math.round(25 * m);
-      p.maxHp += bonus;
-      p.hp = Math.min(p.maxHp, p.hp + bonus);
-    }
-  },
-  {
-    id: 'second_wind',
-    name: 'Second Wind',
-    coopOnly: false,
-    canOffer: (p) => !p.hasSecondWind,
-    formatDesc: (m) => {
-      const bonusPips = m >= 2.4 ? 2 : m >= 1.5 ? 1 : 0;
-      return bonusPips > 0
-        ? `Auto-revive once at 30% HP + ${bonusPips} shield`
-        : 'Auto-revive once at 30% HP';
-    },
-    apply: (p, m) => {
-      p.hasSecondWind = true;
-      p.secondWindAvailable = true;
-      p.secondWindBonusShield = m >= 2.4 ? 2 : m >= 1.5 ? 1 : 0;
-    }
-  },
-  {
-    id: 'healing_aura',
-    name: 'Healing Aura',
-    coopOnly: true,
-    formatDesc: (m) => `Heal nearby allies ${Math.round(3 * m)} HP/sec`,
-    apply: (p, m) => { p.healingAura += 3 * m; }
-  },
-  {
-    id: 'fast_revive',
-    name: 'Fast Revive',
-    coopOnly: true,
-    formatDesc: (m) => `Revive downed allies ${(1 + 1.0 * m).toFixed(1)}x faster`,
-    apply: (p, m) => { p.reviveSpeedMult *= (1 + 1.0 * m); }
-  }
-];
+const PROJ_KIND_CODE = { rocket: 0, mg: 1, bomb: 2 };
 
 function clamp(v, min, max) {
   return v < min ? min : v > max ? max : v;
 }
 
-function distSq(ax, ay, bx, by) {
-  const dx = ax - bx;
-  const dy = ay - by;
-  return dx * dx + dy * dy;
+function round2(v) {
+  return Math.round(v * 100) / 100;
 }
 
-function pickWeighted(entries) {
-  let total = 0;
-  for (const e of entries) total += e.weight;
-  let r = Math.random() * total;
-  for (const e of entries) {
-    r -= e.weight;
-    if (r <= 0) return e;
-  }
-  return entries[entries.length - 1];
+function round3(v) {
+  return Math.round(v * 1000) / 1000;
 }
+
+function weaponIndexOf(id) {
+  if (!id) return -1;
+  return KartPhysics.WEAPONS_3D.findIndex((w) => w.id === id);
+}
+
+const BOT_NAMES = ['Bot Sprout', 'Bot Blaze', 'Bot Volt', 'Bot Pebble', 'Bot Clover'];
 
 class GameSimulation {
-  constructor(roomPlayers, onPhaseChange, gameTimeMinutes = config.DEFAULT_GAME_TIME_MIN, mapId = config.DEFAULT_MAP_ID) {
+  constructor(roomPlayers, onPhaseChange, gameTimeMinutes = config.DEFAULT_GAME_TIME_MIN, mapId = config.DEFAULT_MAP_ID, opts = {}) {
     this.onPhaseChange = onPhaseChange;
-    this.phase = 'playing'; // 'playing' | 'upgrade' | 'gameover'
-    this.endReason = 'wiped'; // 'wiped' | 'time_up'
-    this.wave = 0;
+    this.phase = 'playing'; // 'playing' | 'gameover'
+    this.endReason = 'time_up';
+    this.wave = 1;
     this.teamKills = 0;
     this.elapsed = 0;
     this.timeRemaining = Math.max(60, gameTimeMinutes * 60);
-    this.waveBannerTimer = 0;
-    const foundMap = config.MAPS.find((m) => m.id === mapId) || config.MAPS[0];
-    this.mapId = foundMap.id;
-    this.mapIdx = config.MAPS.indexOf(foundMap);
-    this.obstacles = foundMap.obstacles || [];
-    this.zones = foundMap.zones || [];
+
+    this.mapDef = KartPhysics.getMap(mapId);
+    this.mapId = this.mapDef.id;
 
     this.nextEntityId = 1;
+    this.nextBagId = 1;
     this.players = new Map();
-    this.enemies = [];
-    this.playerBullets = [];
-    this.enemyBullets = [];
-    this.hearts = [];
-    this.weaponDrops = [];
-    this.smokeClouds = [];
-    this.burstRings = [];
-    this.lightningBolts = [];
-    this.events = []; // Queued visual/audio events drained each snapshot
-    this.pvpGraceTimer = config.PVP_SPAWN_GRACE;
-    this.weaponSpawnTimer = 1.0;
+    this.projectiles = [];
+    this.mines = [];
+    this.events = [];
 
-    this.enemiesToSpawn = 0;
-    this.bossPending = false;
-    this.spawnTimer = 0;
-    this.spawnInterval = config.SPAWN_INTERVAL_BASE;
-    this.lastWaveWasBoss = false;
+    this.boxes = [];
+    this.pendingBagSpawns = [];
 
-    this.upgradeTimerMs = 0;
+    const spawns = this.mapDef.spawns;
+    const usedColors = new Set();
+    const initKart = (id, name, colorIndex, idx, connected, isBot, kartStyle = null) => {
+      const sp = spawns[idx % spawns.length];
+      const kart = KartPhysics.createKartState(id, name, colorIndex, sp);
+      kart.kartStyle = Number.isInteger(kartStyle) && kartStyle >= 0 && kartStyle < 6 ? kartStyle : (colorIndex % 6);
+      kart.hp = 100;
+      kart.maxHp = 100;
+      kart.weaponId = null;
+      kart.weaponAmmo = 0;
+      kart.fireCooldown = 0;
+      kart.equipLockTimer = 0;
+      kart.shieldTimer = 0;
+      kart.shieldHp = 0;
+      kart.respawnTimer = 0;
+      kart.spawnInvuln = 1.4;
+      kart.kills = 0;
+      kart.deaths = 0;
+      kart.damageDealt = 0;
+      kart.revives = 0;
+      kart.connected = Boolean(connected);
+      kart.isBot = Boolean(isBot);
+      kart.lastAckSeq = 0;
+      kart.input = { throttle: 0, steer: 0, drift: false, jump: false, fire: false };
+      kart.aiTurnBias = idx % 2 === 0 ? 1 : -1;
+      kart.aiStuckTimer = 0;
+      kart.aiReverseTimer = 0;
+      kart.aiRetargetTimer = 0;
+      this.players.set(id, kart);
+    };
 
-    // Initialize player gameplay entities in a small circle around center
-    const count = roomPlayers.length;
-    const cx = config.ARENA_W / 2;
-    const cy = config.ARENA_H / 2;
+    this.countdownTimer = opts.countdown === true ? 3.5 : 0;
+
     roomPlayers.forEach((rp, idx) => {
-      const angle = (idx / Math.max(1, count)) * Math.PI * 2;
-      const offset = count > 1 ? 58 : 0;
-      this.players.set(rp.id, {
-        id: rp.id,
-        name: rp.name,
-        colorIndex: rp.colorIndex,
-        x: cx + Math.cos(angle) * offset,
-        y: cy + Math.sin(angle) * offset,
-        aimAngle: 0,
-        hp: config.PLAYER_BASE_HP,
-        maxHp: config.PLAYER_BASE_HP,
-        downed: false,
-        reviveProgress: 0,
-        invulnTimer: 0.6,
-        fireTimer: 0,
-        weaponId: rp.weaponId || null,
-        attackCooldown: 0,
-        frozenTimer: 0,
-        smokeDpsAccum: 0,
-        shieldPips: 0,
-        hasSecondWind: false,
-        secondWindAvailable: false,
-        secondWindBonusShield: 0,
-        // Upgrade multipliers
-        damageMult: 1,
-        fireRateMult: 1,
-        speedMult: 1,
-        vampireHeal: 0,
-        extraShots: 0,
-        explosiveDmg: 0,
-        pickupRangeBonus: 0,
-        healingAura: 0,
-        reviveSpeedMult: 1,
-        // Match stats
-        kills: 0,
-        damageDealt: 0,
-        revives: 0,
-        // Input & connection
-        inputDx: 0,
-        inputDy: 0,
-        lastAckSeq: 0,
-        connected: rp.connected,
-        // Upgrade choices
-        upgradeChoices: null,
-        healFrac: 0,
-        boostTimer: 0,
-        portalCooldown: 0,
-        hazardCooldown: 0,
-        zoneHealFrac: 0
-      });
+      usedColors.add(rp.colorIndex);
+      initKart(rp.id, rp.name, rp.colorIndex, idx, rp.connected, false, rp.kartStyle);
     });
 
-    this.startNextWave();
+    // Only fill with 4 bots when explicitly enabled (Solo PLAY quick match)
+    const fillBots = opts.fillBots === true;
+    if (fillBots) {
+      let slot = roomPlayers.length;
+      let botNum = 0;
+      while (slot < config.MAX_PLAYERS_PER_ROOM) {
+        let colorIdx = 0;
+        for (let c = 0; c < config.PLAYER_COLORS.length; c++) {
+          if (!usedColors.has(c)) {
+            colorIdx = c;
+            usedColors.add(c);
+            break;
+          }
+        }
+        const botName = BOT_NAMES[botNum % BOT_NAMES.length];
+        const botStyle = (colorIdx + botNum) % 6;
+        initKart(`bot_${slot}`, botName, colorIdx, slot, true, true, botStyle);
+        slot += 1;
+        botNum += 1;
+      }
+    }
+
+    this.spawnInitialBags();
+  }
+
+  isSafeStashSpot(x, y, z) {
+    const map = this.mapDef;
+    const margin = 11;
+    if (KartPhysics.isPointOutsideArena(map, x, z, margin)) return false;
+    if (y < -0.1 || y > (map.deckY || 10) + 1.5) return false;
+
+    // Exclude obstacles, pillars, rails, and drop-off edges of blocks/plateaus
+    for (const s of map.solids) {
+      if (s.kind === 'block' || s.kind === 'pillar' || s.kind === 'rail') {
+        if (x >= s.x0 - 4.5 && x <= s.x1 + 4.5 && z >= s.z0 - 4.5 && z <= s.z1 + 4.5) {
+          return false;
+        }
+      } else if (s.kind === 'plateau' && y < 1.0) {
+        // Cannot sit on ground overlapping plateau wall/interior
+        if (x >= s.x0 - 4.8 && x <= s.x1 + 4.8 && z >= s.z0 - 4.8 && z <= s.z1 + 4.8) {
+          return false;
+        }
+      }
+    }
+
+    // Never under a ramp or along a ramp side drop-off: if overlapping a ramp footprint,
+    // it must lie cleanly on the ramp's top driving surface (never underneath at ground y=0).
+    for (const r of map.ramps) {
+      if (x >= r.x0 - 4.0 && x <= r.x1 + 4.0 && z >= r.z0 - 4.0 && z <= r.z1 + 4.0) {
+        const onRampSurface = x >= r.x0 + 2.2 && x <= r.x1 - 2.2 && z >= r.z0 + 2.2 && z <= r.z1 - 2.2;
+        if (!onRampSurface) return false;
+        const rampY = KartPhysics.getRampHeight(r, x, z);
+        if (rampY === null || Math.abs(y - rampY) > 0.9) return false;
+      }
+    }
+
+    // Double-check KartPhysics support and solid clearance
+    const supportY = KartPhysics.getSupportY(map, x, y + 1.5, z);
+    if (Math.abs(supportY - y) > 0.85) return false;
+    if (KartPhysics.isPointSolid3D(map, x, y + 1.6, z, 3.0)) return false;
+
+    // If elevated on plateau/bridge/tunnel_roof, ensure clean margin from exposed drop-off edges
+    if (y > 4.0) {
+      const onRamp = map.ramps.some((r) => x >= r.x0 + 2.5 && x <= r.x1 - 2.5 && z >= r.z0 + 2.5 && z <= r.z1 - 2.5);
+      if (!onRamp) {
+        let insetOk = false;
+        for (const s of map.solids) {
+          if (s.kind === 'plateau' || s.kind === 'bridge' || s.kind === 'tunnel_roof') {
+            if (x >= s.x0 + 3.2 && x <= s.x1 - 3.2 && z >= s.z0 + 3.2 && z <= s.z1 - 3.2 && Math.abs(s.y1 - y) < 1.2) {
+              insetOk = true;
+              break;
+            }
+          }
+        }
+        if (!insetOk) return false;
+      }
+    }
+
+    // Never inside water, acid, lava, portals, heal pools, or directly on launch/boost pads
+    for (const zn of (map.zones || [])) {
+      const pad = zn.r + 5.0;
+      if ((x - zn.x) * (x - zn.x) + (z - zn.z) * (z - zn.z) <= pad * pad) return false;
+    }
+    for (const jp of (map.jumpPads || [])) {
+      const pad = jp.r + 4.0;
+      if ((x - jp.x) * (x - jp.x) + (z - jp.z) * (z - jp.z) <= pad * pad) return false;
+    }
+    for (const bp of (map.boostPads || [])) {
+      const pad = bp.r + 3.5;
+      if ((x - bp.x) * (x - bp.x) + (z - bp.z) * (z - bp.z) <= pad * pad) return false;
+    }
+
+    return true;
+  }
+
+  sampleCandidateBagSpot() {
+    const map = this.mapDef;
+    const roll = Math.random();
+
+    if (roll < 0.16 && map.ramps.length > 0) {
+      // Sample on a reachable ramp
+      const r = map.ramps[Math.floor(Math.random() * map.ramps.length)];
+      const x = (r.x0 + 4) + Math.random() * Math.max(1, (r.x1 - r.x0) - 8);
+      const z = (r.z0 + 4) + Math.random() * Math.max(1, (r.z1 - r.z0) - 8);
+      const y = KartPhysics.getRampHeight(r, x, z);
+      return { x, y, z };
+    }
+
+    if (roll < 0.38) {
+      // Sample on an elevated plateau, bridge, or overpass deck
+      const decks = map.solids.filter((s) => s.kind === 'plateau' || s.kind === 'bridge' || s.kind === 'tunnel_roof');
+      if (decks.length > 0) {
+        const s = decks[Math.floor(Math.random() * decks.length)];
+        const x = (s.x0 + 4) + Math.random() * Math.max(1, (s.x1 - s.x0) - 8);
+        const z = (s.z0 + 4) + Math.random() * Math.max(1, (s.z1 - s.z0) - 8);
+        return { x, y: s.y1, z };
+      }
+    }
+
+    // Sample across ground level (including drive-through underpasses/tunnels)
+    const x = -(map.halfW - 12) + Math.random() * ((map.halfW - 12) * 2);
+    const z = -(map.halfD - 12) + Math.random() * ((map.halfD - 12) * 2);
+    return { x, y: 0, z };
+  }
+
+  findSafeStashSpot(avoidSpot = null, minBagGap = config.STASH_RESPAWN_MIN_GAP, minPlayerGap = config.STASH_PLAYER_CLEARANCE) {
+    const avoidGap = config.STASH_AVOID_PREV_SPOT_DIST || 24;
+    const activeKarts = Array.from(this.players.values()).filter((p) => p.connected && p.respawnTimer <= 0);
+    let bestFallback = null;
+    let bestFallbackScore = -1;
+
+    const passesConstraints = (cand, bagGap, playerGap) => {
+      if (avoidSpot) {
+        const dPrev2 = (cand.x - avoidSpot.x) ** 2 + (cand.z - avoidSpot.z) ** 2;
+        if (dPrev2 < avoidGap * avoidGap) return false;
+      }
+      for (const b of this.boxes) {
+        const d2 = (cand.x - b.x) ** 2 + (cand.z - b.z) ** 2;
+        if (d2 < bagGap * bagGap) return false;
+      }
+      for (const k of activeKarts) {
+        const d2 = (cand.x - k.x) ** 2 + (cand.z - k.z) ** 2;
+        if (d2 < playerGap * playerGap) return false;
+      }
+      return true;
+    };
+
+    const minDistToAll = (cand) => {
+      let minD = Infinity;
+      for (const b of this.boxes) {
+        minD = Math.min(minD, Math.hypot(cand.x - b.x, cand.z - b.z));
+      }
+      for (const k of activeKarts) {
+        minD = Math.min(minD, Math.hypot(cand.x - k.x, cand.z - k.z));
+      }
+      if (avoidSpot) {
+        minD = Math.min(minD, Math.hypot(cand.x - avoidSpot.x, cand.z - avoidSpot.z));
+      }
+      return minD;
+    };
+
+    const bagTiers = [minBagGap, Math.max(20, minBagGap * 0.72), Math.max(14, minBagGap * 0.45)];
+    for (const gap of bagTiers) {
+      for (let attempt = 0; attempt < 95; attempt++) {
+        const cand = this.sampleCandidateBagSpot();
+        if (!this.isSafeStashSpot(cand.x, cand.y, cand.z)) continue;
+        const score = minDistToAll(cand);
+        if (score > bestFallbackScore) {
+          bestFallbackScore = score;
+          bestFallback = cand;
+        }
+        if (passesConstraints(cand, gap, minPlayerGap)) {
+          return cand;
+        }
+      }
+    }
+
+    if (bestFallback) return bestFallback;
+    const sp = this.mapDef.spawns[0] || { x: 0, y: 0, z: 0 };
+    return { x: sp.x, y: sp.y || 0, z: sp.z };
+  }
+
+  spawnInitialBags() {
+    this.boxes = [];
+    this.pendingBagSpawns = [];
+    const maxBags = config.STASH_MAX_BAGS || 8;
+    for (let i = 0; i < maxBags; i++) {
+      const spot = this.findSafeStashSpot(null, config.STASH_START_MIN_GAP || 66, 14);
+      this.boxes.push({
+        id: this.nextBagId++,
+        x: round2(spot.x),
+        y: round2(spot.y),
+        z: round2(spot.z)
+      });
+    }
   }
 
   setPlayerConnected(playerId, connected) {
-    const p = this.players.get(playerId);
-    if (p) p.connected = connected;
+    const k = this.players.get(playerId);
+    if (k) k.connected = Boolean(connected);
   }
 
   removePlayer(playerId) {
     this.players.delete(playerId);
-    if (this.phase === 'upgrade') {
-      this.checkUpgradeComplete();
-    } else if (this.phase === 'playing') {
-      this.checkGameOver();
-    }
   }
 
-  setPlayerInput(playerId, dx, dy, seq) {
-    const p = this.players.get(playerId);
-    if (!p) return;
-    if (typeof seq === 'number' && Number.isFinite(seq) && seq >= p.lastAckSeq) {
-      p.lastAckSeq = seq;
-    }
-    // Clamp input vector to unit circle
-    const len = Math.hypot(dx, dy);
-    if (len > 1) {
-      p.inputDx = dx / len;
-      p.inputDy = dy / len;
-    } else {
-      p.inputDx = dx;
-      p.inputDy = dy;
-    }
-  }
+  setPlayerInput(playerId, inputObj, seq) {
+    const k = this.players.get(playerId);
+    if (!k) return;
 
-  startNextWave() {
-    this.wave += 1;
-    this.phase = 'playing';
-    this.waveBannerTimer = config.WAVE_BANNER_DURATION;
-    this.lastWaveWasBoss = this.wave % 5 === 0;
-    this.smokeClouds = [];
-    this.burstRings = [];
-    this.lightningBolts = [];
-    this.weaponDrops = [];
-    this.weaponSpawnTimer = 1.0;
-    this.pvpGraceTimer = config.PVP_SPAWN_GRACE;
-    for (const p of this.players.values()) {
-      p.frozenTimer = 0;
+    if (typeof seq === 'number' && Number.isFinite(seq) && seq >= k.lastAckSeq) {
+      k.lastAckSeq = seq;
     }
 
-    const teamSize = Math.max(1, Math.min(config.MAX_PLAYERS_PER_ROOM, this.players.size));
-    const totalCount = Math.round((4 + this.wave * 2) * (1 + 0.6 * (teamSize - 1)));
-
-    this.bossPending = this.lastWaveWasBoss;
-    this.enemiesToSpawn = this.bossPending ? Math.max(1, totalCount - 1) : totalCount;
-    this.spawnInterval = Math.max(
-      config.SPAWN_INTERVAL_MIN,
-      config.SPAWN_INTERVAL_BASE - (this.wave - 1) * config.SPAWN_INTERVAL_DECAY
-    );
-    this.spawnTimer = 0.4;
-  }
-
-  step(dt) {
-    this.elapsed += dt;
-
-    // Pause simulation if no connected players (e.g. solo reconnect grace period)
-    const connectedPlayers = [];
-    for (const p of this.players.values()) {
-      if (p.connected) connectedPlayers.push(p);
-    }
-    if (connectedPlayers.length === 0) return;
-
-    if (this.phase === 'upgrade') {
-      this.upgradeTimerMs -= dt * 1000;
-      if (this.upgradeTimerMs <= 0) {
-        this.autoPickRemainingUpgrades();
-      }
-      return;
-    }
-
-    if (this.phase !== 'playing') return;
-
-    this.timeRemaining = Math.max(0, this.timeRemaining - dt);
-    if (this.timeRemaining <= 0) {
-      this.endReason = 'time_up';
-      this.phase = 'gameover';
-      this.playerBullets = [];
-      this.enemyBullets = [];
-      if (this.onPhaseChange) this.onPhaseChange('gameover', this.wave);
-      return;
-    }
-
-    if (this.waveBannerTimer > 0) {
-      this.waveBannerTimer = Math.max(0, this.waveBannerTimer - dt);
-    }
-    if (this.pvpGraceTimer > 0) {
-      this.pvpGraceTimer = Math.max(0, this.pvpGraceTimer - dt);
-    }
-
-    // 1. Move players & auto-fire
-    this.updatePlayers(dt);
-
-    // 2. Active weapon smoke clouds, burst rings & battlefield weapon drops
-    this.updateSmokeAndRings(dt);
-    this.updateWeaponDrops(dt);
-
-    // 2. Spawn wave enemies gradually
-    this.updateSpawning(dt);
-
-    // 3. Update enemies & enemy attacks
-    this.updateEnemies(dt);
-
-    // 4. Update bullets
-    this.updatePlayerBullets(dt);
-    this.updateEnemyBullets(dt);
-
-    // 5. Update hearts & pickups
-    this.updateHearts(dt);
-
-    // 6. Update revives & healing aura
-    this.updateCoopMechanics(dt);
-
-    // 7. Check Game Over or Wave Cleared
-    if (this.checkGameOver()) return;
-
-    if (!this.bossPending && this.enemiesToSpawn <= 0 && this.enemies.length === 0) {
-      this.handleWaveCleared();
-    }
-  }
-
-  updatePlayers(dt) {
-    const minX = config.WALL_MARGIN + config.PLAYER_RADIUS;
-    const maxX = config.ARENA_W - config.WALL_MARGIN - config.PLAYER_RADIUS;
-    const minY = config.WALL_MARGIN + config.PLAYER_RADIUS;
-    const maxY = config.ARENA_H - config.WALL_MARGIN - config.PLAYER_RADIUS;
-
-    for (const p of this.players.values()) {
-      if (!p.connected) continue;
-
-      if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
-      if (p.attackCooldown > 0) p.attackCooldown = Math.max(0, p.attackCooldown - dt);
-      if (p.boostTimer > 0) p.boostTimer = Math.max(0, p.boostTimer - dt);
-      if (p.portalCooldown > 0) p.portalCooldown = Math.max(0, p.portalCooldown - dt);
-      if (p.hazardCooldown > 0) p.hazardCooldown = Math.max(0, p.hazardCooldown - dt);
-      if (p.frozenTimer > 0) {
-        p.frozenTimer = Math.max(0, p.frozenTimer - dt);
-        continue; // Controls & firing frozen for 3 seconds
-      }
-
-      const boostMult = p.boostTimer > 0 ? 1.45 : 1;
-      const speed = p.downed
-        ? config.PLAYER_DOWNED_SPEED
-        : config.PLAYER_BASE_SPEED * p.speedMult * boostMult;
-
-      p.x = clamp(p.x + p.inputDx * speed * dt, minX, maxX);
-      p.y = clamp(p.y + p.inputDy * speed * dt, minY, maxY);
-      this.resolveObstacles(p, config.PLAYER_RADIUS);
-
-      if (p.downed) continue;
-
-      // Interactive Map Zones (Boost pads, Healing springs, Hazards, Warp portals)
-      for (const z of this.zones) {
-        if (distSq(p.x, p.y, z.x, z.y) <= z.r * z.r) {
-          if (z.type === 'boost') {
-            p.boostTimer = 1.6;
-          } else if (z.type === 'heal') {
-            p.zoneHealFrac += 7 * dt;
-            if (p.zoneHealFrac >= 1) {
-              const whole = Math.floor(p.zoneHealFrac);
-              p.zoneHealFrac -= whole;
-              if (p.hp < p.maxHp) {
-                p.hp = Math.min(p.maxHp, p.hp + whole);
-              }
-            }
-          } else if (z.type === 'hazard' && p.hazardCooldown <= 0) {
-            p.hazardCooldown = 0.85;
-            this.damagePlayer(p, 10);
-          } else if (z.type === 'portal' && p.portalCooldown <= 0) {
-            p.portalCooldown = 2.8;
-            this.events.push(['portal', Math.round(p.x), Math.round(p.y), z.tx, z.ty]);
-            p.x = z.tx;
-            p.y = z.ty;
-          }
-        }
-      }
-
-      // Find nearest enemy within auto-fire range
-      let nearest = null;
-      let nearestDistSq = config.PLAYER_BASE_RANGE * config.PLAYER_BASE_RANGE;
-      for (const e of this.enemies) {
-        const d2 = distSq(p.x, p.y, e.x, e.y);
-        if (d2 <= nearestDistSq) {
-          nearestDistSq = d2;
-          nearest = e;
-        }
-      }
-
-      if (nearest) {
-        p.aimAngle = Math.atan2(nearest.y - p.y, nearest.x - p.x);
-      } else if (Math.abs(p.inputDx) > 0.05 || Math.abs(p.inputDy) > 0.05) {
-        p.aimAngle = Math.atan2(p.inputDy, p.inputDx);
-      }
-
-      p.fireTimer -= dt;
-      if (nearest && p.fireTimer <= 0) {
-        const rate = config.PLAYER_BASE_FIRE_RATE * p.fireRateMult;
-        p.fireTimer = 1 / rate;
-        this.firePlayerWeapon(p, p.aimAngle);
+    if (inputObj && typeof inputObj === 'object') {
+      k.input.throttle = clamp(Number(inputObj.throttle) || 0, -1, 1);
+      k.input.steer = clamp(Number(inputObj.steer) || 0, -1, 1);
+      k.input.drift = Boolean(inputObj.drift);
+      k.input.fire = Boolean(inputObj.fire);
+      if (inputObj.jump) {
+        k.input.jump = true;
       }
     }
   }
 
-  firePlayerWeapon(p, baseAngle) {
-    const totalShots = 1 + p.extraShots;
-    const spreadStep = 0.13;
-    const startOffset = -((totalShots - 1) * spreadStep) / 2;
-    const dmg = config.PLAYER_BASE_DAMAGE * p.damageMult;
+  triggerPlayerAttack(playerId) {
+    if (this.phase !== 'playing' || this.countdownTimer > 0) return false;
+    const k = this.players.get(playerId);
+    if (!k || !k.connected || k.respawnTimer > 0) return false;
+    return this.fireKartWeapon(k);
+  }
 
-    for (let i = 0; i < totalShots; i++) {
-      const ang = baseAngle + startOffset + i * spreadStep;
-      const muzzleDist = config.PLAYER_RADIUS + 8;
-      this.playerBullets.push({
+  fireKartWeapon(k) {
+    if (!k.weaponId || k.weaponAmmo <= 0 || k.fireCooldown > 0 || k.equipLockTimer > 0) return false;
+    const wDef = KartPhysics.WEAPONS_3D.find((w) => w.id === k.weaponId);
+    if (!wDef) return false;
+
+    k.fireCooldown = wDef.cooldown;
+    k.weaponAmmo -= 1;
+
+    const fx = -Math.sin(k.yaw);
+    const fz = -Math.cos(k.yaw);
+
+    if (wDef.id === 'rocket') {
+      this.projectiles.push({
         id: this.nextEntityId++,
-        ownerId: p.id,
-        colorIndex: p.colorIndex,
-        x: p.x + Math.cos(ang) * muzzleDist,
-        y: p.y + Math.sin(ang) * muzzleDist,
-        vx: Math.cos(ang) * config.PLAYER_BULLET_SPEED,
-        vy: Math.sin(ang) * config.PLAYER_BULLET_SPEED,
-        damage: dmg,
-        life: config.PLAYER_BULLET_LIFE,
-        pvp: false,
-        pierce: false
+        ownerId: k.id,
+        colorIndex: k.colorIndex,
+        kind: 'rocket',
+        x: k.x + fx * 3.2,
+        y: k.y + 1.25,
+        z: k.z + fz * 3.2,
+        vx: fx * 118,
+        vy: 0,
+        vz: fz * 118,
+        yaw: k.yaw,
+        life: 2.8,
+        bounces: 0
       });
-    }
-    this.events.push(['shot', p.id]);
-  }
-
-  findAttackAngle(p, aimX, aimY) {
-    if (
-      typeof aimX === 'number' && Number.isFinite(aimX) &&
-      typeof aimY === 'number' && Number.isFinite(aimY) &&
-      Math.hypot(aimX, aimY) > 0.01
-    ) {
-      return Math.atan2(aimY, aimX);
-    }
-
-    // Auto-lock nearest rival player or nearest enemy when pressing Space / Attack button
-    let bestTarget = null;
-    let bestD2 = Infinity;
-    for (const other of this.players.values()) {
-      if (other.id === p.id || !other.connected || other.downed) continue;
-      const d2 = distSq(p.x, p.y, other.x, other.y);
-      if (d2 < bestD2) {
-        bestD2 = d2;
-        bestTarget = other;
-      }
-    }
-    for (const e of this.enemies) {
-      const d2 = distSq(p.x, p.y, e.x, e.y);
-      if (d2 < bestD2) {
-        bestD2 = d2;
-        bestTarget = e;
-      }
-    }
-
-    if (bestTarget) {
-      return Math.atan2(bestTarget.y - p.y, bestTarget.x - p.x);
-    }
-    return p.aimAngle;
-  }
-
-  triggerPlayerAttack(playerId, aimX, aimY) {
-    if (this.phase !== 'playing') return;
-    const p = this.players.get(playerId);
-    if (!p || !p.connected || p.downed || p.frozenTimer > 0 || p.attackCooldown > 0) return;
-    if (!p.weaponId) return;
-
-    const weapon = config.WEAPONS.find((w) => w.id === p.weaponId);
-    if (!weapon) return;
-    p.attackCooldown = weapon.cooldown;
-    const ang = this.findAttackAngle(p, aimX, aimY);
-    p.aimAngle = ang;
-
-    if (weapon.id === 'smoke') {
-      this.smokeClouds.push({
+      this.events.push(['fire', k.id, 0]);
+    } else if (wDef.id === 'mg') {
+      const spread = (Math.random() - 0.5) * 0.07;
+      const a = k.yaw + spread;
+      const bfx = -Math.sin(a);
+      const bfz = -Math.cos(a);
+      this.projectiles.push({
         id: this.nextEntityId++,
-        ownerId: p.id,
-        x: p.x,
-        y: p.y,
-        radius: weapon.radius,
-        life: weapon.duration,
-        maxLife: weapon.duration,
-        dps: weapon.dps
+        ownerId: k.id,
+        colorIndex: k.colorIndex,
+        kind: 'mg',
+        x: k.x + bfx * 3.0,
+        y: k.y + 1.2,
+        z: k.z + bfz * 3.0,
+        vx: bfx * 145,
+        vy: 0,
+        vz: bfz * 145,
+        yaw: a,
+        life: 1.3,
+        bounces: 0
       });
-      this.events.push(['smoke', Math.round(p.x), Math.round(p.y)]);
-
-      const r2 = weapon.radius * weapon.radius;
-      if (this.pvpGraceTimer <= 0) {
-        for (const other of this.players.values()) {
-          if (other.id === p.id || !other.connected || other.downed) continue;
-          if (distSq(p.x, p.y, other.x, other.y) <= r2) {
-            this.damagePlayer(other, weapon.damage, p.id);
-          }
-        }
-      }
-      for (let j = this.enemies.length - 1; j >= 0; j--) {
-        const e = this.enemies[j];
-        if (distSq(p.x, p.y, e.x, e.y) <= r2) {
-          this.applyEnemyDamage(e, j, weapon.damage * p.damageMult, p.id, true);
-        }
-      }
-    } else if (weapon.id === 'freeze') {
-      this.burstRings.push({
+      this.events.push(['fire', k.id, 1]);
+    } else if (wDef.id === 'mine') {
+      const mx = k.x - fx * 3.2;
+      const mz = k.z - fz * 3.2;
+      const my = KartPhysics.getSupportY(this.mapDef, mx, k.y, mz);
+      this.mines.push({
         id: this.nextEntityId++,
-        kind: 0,
-        x: p.x,
-        y: p.y,
-        radius: weapon.radius,
-        life: 0.48,
-        maxLife: 0.48
+        ownerId: k.id,
+        colorIndex: k.colorIndex,
+        x: mx,
+        y: my,
+        z: mz,
+        armTimer: 0.55,
+        life: 24
       });
-      this.events.push(['freeze', Math.round(p.x), Math.round(p.y)]);
-
-      const r2 = weapon.radius * weapon.radius;
-      for (const other of this.players.values()) {
-        if (other.id === p.id || !other.connected || other.downed) continue;
-        if (distSq(p.x, p.y, other.x, other.y) <= r2) {
-          // Freeze other players' controls for 3 seconds
-          other.frozenTimer = Math.max(other.frozenTimer, weapon.freezeDuration);
-          if (this.pvpGraceTimer <= 0) {
-            this.damagePlayer(other, weapon.damage, p.id);
-          }
-        }
-      }
-      for (let j = this.enemies.length - 1; j >= 0; j--) {
-        const e = this.enemies[j];
-        if (distSq(p.x, p.y, e.x, e.y) <= r2) {
-          this.applyEnemyDamage(e, j, weapon.damage * p.damageMult, p.id, true);
-        }
-      }
-    } else if (weapon.id === 'shotgun') {
-      const count = weapon.pellets;
-      const step = weapon.spread / Math.max(1, count - 1);
-      const start = -weapon.spread / 2;
-      const dmg = weapon.damage * p.damageMult;
-      for (let i = 0; i < count; i++) {
-        const a = ang + start + i * step;
-        const muzzle = config.PLAYER_RADIUS + 8;
-        this.playerBullets.push({
-          id: this.nextEntityId++,
-          ownerId: p.id,
-          colorIndex: p.colorIndex,
-          x: p.x + Math.cos(a) * muzzle,
-          y: p.y + Math.sin(a) * muzzle,
-          vx: Math.cos(a) * weapon.speed,
-          vy: Math.sin(a) * weapon.speed,
-          damage: dmg,
-          life: weapon.life,
-          pvp: true,
-          pierce: false
-        });
-      }
-      this.events.push(['shot', p.id]);
-    } else if (weapon.id === 'sniper') {
-      const muzzle = config.PLAYER_RADIUS + 8;
-      this.playerBullets.push({
+      this.events.push(['fire', k.id, 2]);
+    } else if (wDef.id === 'bomb') {
+      this.projectiles.push({
         id: this.nextEntityId++,
-        ownerId: p.id,
-        colorIndex: p.colorIndex,
-        x: p.x + Math.cos(ang) * muzzle,
-        y: p.y + Math.sin(ang) * muzzle,
-        vx: Math.cos(ang) * weapon.speed,
-        vy: Math.sin(ang) * weapon.speed,
-        damage: weapon.damage * p.damageMult,
-        life: weapon.life,
-        pvp: true,
-        pierce: true,
-        hitSet: new Set()
+        ownerId: k.id,
+        colorIndex: k.colorIndex,
+        kind: 'bomb',
+        x: k.x + fx * 2.8,
+        y: k.y + 1.8,
+        z: k.z + fz * 2.8,
+        vx: fx * 62 + k.vx * 0.35,
+        vy: 26,
+        vz: fz * 62 + k.vz * 0.35,
+        yaw: k.yaw,
+        life: 1.65,
+        bounces: 1
       });
-      this.events.push(['shot', p.id]);
-    } else if (weapon.id === 'shockwave') {
-      this.burstRings.push({
-        id: this.nextEntityId++,
-        kind: 1,
-        x: p.x,
-        y: p.y,
-        radius: weapon.radius,
-        life: 0.42,
-        maxLife: 0.42
-      });
-      this.events.push(['exp', Math.round(p.x), Math.round(p.y)]);
-
-      const r2 = weapon.radius * weapon.radius;
-      const minX = config.WALL_MARGIN + config.PLAYER_RADIUS;
-      const maxX = config.ARENA_W - config.WALL_MARGIN - config.PLAYER_RADIUS;
-      const minY = config.WALL_MARGIN + config.PLAYER_RADIUS;
-      const maxY = config.ARENA_H - config.WALL_MARGIN - config.PLAYER_RADIUS;
-
-      if (this.pvpGraceTimer <= 0) {
-        for (const other of this.players.values()) {
-          if (other.id === p.id || !other.connected || other.downed) continue;
-          const d2 = distSq(p.x, p.y, other.x, other.y);
-          if (d2 <= r2) {
-            const d = Math.sqrt(d2) || 1;
-            other.x = clamp(other.x + ((other.x - p.x) / d) * 48, minX, maxX);
-            other.y = clamp(other.y + ((other.y - p.y) / d) * 48, minY, maxY);
-            this.damagePlayer(other, weapon.damage * p.damageMult, p.id);
-          }
-        }
-      }
-      for (let j = this.enemies.length - 1; j >= 0; j--) {
-        const e = this.enemies[j];
-        const d2 = distSq(p.x, p.y, e.x, e.y);
-        if (d2 <= r2) {
-          const d = Math.sqrt(d2) || 1;
-          e.x = clamp(e.x + ((e.x - p.x) / d) * 42, config.WALL_MARGIN, config.ARENA_W - config.WALL_MARGIN);
-          e.y = clamp(e.y + ((e.y - p.y) / d) * 42, config.WALL_MARGIN, config.ARENA_H - config.WALL_MARGIN);
-          this.applyEnemyDamage(e, j, weapon.damage * p.damageMult, p.id, true);
-        }
-      }
-    } else if (weapon.id === 'flamethrower') {
-      const count = weapon.pellets;
-      const step = weapon.spread / Math.max(1, count - 1);
-      const start = -weapon.spread / 2;
-      const dmg = weapon.damage * p.damageMult;
-      for (let i = 0; i < count; i++) {
-        const a = ang + start + i * step;
-        const muzzle = config.PLAYER_RADIUS + 8;
-        this.playerBullets.push({
-          id: this.nextEntityId++,
-          ownerId: p.id,
-          colorIndex: 1, // Flame orange
-          x: p.x + Math.cos(a) * muzzle,
-          y: p.y + Math.sin(a) * muzzle,
-          vx: Math.cos(a) * weapon.speed,
-          vy: Math.sin(a) * weapon.speed,
-          damage: dmg,
-          life: weapon.life,
-          pvp: true,
-          pierce: false
-        });
-      }
-      this.events.push(['shot', p.id]);
-    } else if (weapon.id === 'boomerang') {
-      const muzzle = config.PLAYER_RADIUS + 10;
-      this.playerBullets.push({
-        id: this.nextEntityId++,
-        ownerId: p.id,
-        colorIndex: p.colorIndex,
-        x: p.x + Math.cos(ang) * muzzle,
-        y: p.y + Math.sin(ang) * muzzle,
-        vx: Math.cos(ang) * weapon.speed,
-        vy: Math.sin(ang) * weapon.speed,
-        speed: weapon.speed,
-        damage: weapon.damage * p.damageMult,
-        life: weapon.life,
-        age: 0,
-        reversed: false,
-        boomerang: true,
-        pvp: true,
-        pierce: true,
-        hitSet: new Set()
-      });
-      this.events.push(['shot', p.id]);
-    } else if (weapon.id === 'lightning') {
-      const r2 = weapon.radius * weapon.radius;
-      const candidates = [];
-      if (this.pvpGraceTimer <= 0) {
-        for (const other of this.players.values()) {
-          if (other.id === p.id || !other.connected || other.downed) continue;
-          const d2 = distSq(p.x, p.y, other.x, other.y);
-          if (d2 <= r2) candidates.push({ kind: 'p', ref: other, d2 });
-        }
-      }
-      for (const e of this.enemies) {
-        const d2 = distSq(p.x, p.y, e.x, e.y);
-        if (d2 <= r2) candidates.push({ kind: 'e', ref: e, d2 });
-      }
-      candidates.sort((a, b) => a.d2 - b.d2);
-      const targets = candidates.slice(0, weapon.maxTargets);
-      for (const t of targets) {
-        this.lightningBolts.push({
-          x1: Math.round(p.x),
-          y1: Math.round(p.y),
-          x2: Math.round(t.ref.x),
-          y2: Math.round(t.ref.y),
-          life: 0.32,
-          maxLife: 0.32
-        });
-        if (t.kind === 'p') {
-          t.ref.frozenTimer = Math.max(t.ref.frozenTimer, weapon.stunDuration);
-          this.damagePlayer(t.ref, weapon.damage * p.damageMult, p.id);
-        } else {
-          const idx = this.enemies.indexOf(t.ref);
-          if (idx !== -1) {
-            this.applyEnemyDamage(t.ref, idx, weapon.damage * p.damageMult, p.id, true);
-          }
-        }
-      }
-      this.events.push(['bolt', Math.round(p.x), Math.round(p.y)]);
+      this.events.push(['fire', k.id, 3]);
+    } else if (wDef.id === 'shield') {
+      k.shieldTimer = 6.5;
+      k.shieldHp = 2;
+      this.events.push(['fire', k.id, 4]);
+    } else if (wDef.id === 'boost') {
+      k.boostTimer = Math.max(k.boostTimer, 2.2);
+      k.vx += fx * 26;
+      k.vz += fz * 26;
+      this.events.push(['fire', k.id, 5]);
     }
+
+    if (k.weaponAmmo <= 0) {
+      k.weaponId = null;
+      k.weaponAmmo = 0;
+    }
+    return true;
   }
 
-  isPointBlocked(x, y, pad = 0) {
-    for (const r of this.obstacles) {
-      if (x >= r.x - pad && x <= r.x + r.w + pad && y >= r.y - pad && y <= r.y + r.h + pad) {
-        return true;
+  pickSafestSpawn() {
+    const spawns = this.mapDef.spawns;
+    let best = spawns[0];
+    let bestMinD2 = -1;
+    for (const sp of spawns) {
+      let minD2 = Infinity;
+      for (const k of this.players.values()) {
+        if (!k.connected || k.respawnTimer > 0) continue;
+        const dx = k.x - sp.x;
+        const dz = k.z - sp.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < minD2) minD2 = d2;
       }
-    }
-    return false;
-  }
-
-  resolveObstacles(entity, radius) {
-    for (const r of this.obstacles) {
-      const cx = clamp(entity.x, r.x, r.x + r.w);
-      const cy = clamp(entity.y, r.y, r.y + r.h);
-      const dx = entity.x - cx;
-      const dy = entity.y - cy;
-      const d2 = dx * dx + dy * dy;
-      if (d2 < radius * radius) {
-        const d = Math.sqrt(d2);
-        if (d > 0.001) {
-          entity.x = cx + (dx / d) * radius;
-          entity.y = cy + (dy / d) * radius;
-        } else {
-          // Inside rect center fallback: push out via nearest edge
-          const left = entity.x - r.x;
-          const right = r.x + r.w - entity.x;
-          const top = entity.y - r.y;
-          const bot = r.y + r.h - entity.y;
-          const m = Math.min(left, right, top, bot);
-          if (m === left) entity.x = r.x - radius;
-          else if (m === right) entity.x = r.x + r.w + radius;
-          else if (m === top) entity.y = r.y - radius;
-          else entity.y = r.y + r.h + radius;
-        }
-      }
-    }
-  }
-
-  spawnWeaponDrop() {
-    const margin = config.WALL_MARGIN + 95;
-    const wIdx = Math.floor(Math.random() * config.WEAPONS.length);
-    const w = config.WEAPONS[wIdx];
-    let x = margin + Math.random() * (config.ARENA_W - margin * 2);
-    let y = margin + Math.random() * (config.ARENA_H - margin * 2);
-    for (let attempt = 0; attempt < 20; attempt++) {
-      const blocked = this.isPointBlocked(x, y, config.WEAPON_DROP_RADIUS + 14);
-      const inZone = this.zones.some((z) => distSq(x, y, z.x, z.y) <= (z.r + 24) * (z.r + 24));
-      if (!blocked && !inZone) break;
-      x = margin + Math.random() * (config.ARENA_W - margin * 2);
-      y = margin + Math.random() * (config.ARENA_H - margin * 2);
-    }
-    this.weaponDrops.push({
-      id: this.nextEntityId++,
-      weaponId: w.id,
-      weaponIdx: wIdx,
-      x,
-      y,
-      life: config.WEAPON_DROP_LIFETIME
-    });
-  }
-
-  updateWeaponDrops(dt) {
-    this.weaponSpawnTimer -= dt;
-    if (this.weaponSpawnTimer <= 0) {
-      this.weaponSpawnTimer = config.WEAPON_DROP_INTERVAL;
-      const toSpawn = this.weaponDrops.length === 0 ? config.WEAPON_DROP_INITIAL : 1;
-      for (let i = 0; i < toSpawn && this.weaponDrops.length < config.WEAPON_DROP_MAX; i++) {
-        this.spawnWeaponDrop();
-      }
-    }
-
-    const touchR = config.PLAYER_RADIUS + config.WEAPON_DROP_RADIUS;
-    const touchR2 = touchR * touchR;
-    for (let i = this.weaponDrops.length - 1; i >= 0; i--) {
-      const drop = this.weaponDrops[i];
-      drop.life -= dt;
-      if (drop.life <= 0) {
-        this.weaponDrops.splice(i, 1);
-        continue;
-      }
-
-      for (const p of this.players.values()) {
-        if (!p.connected || p.downed) continue;
-        if (distSq(p.x, p.y, drop.x, drop.y) <= touchR2) {
-          p.weaponId = drop.weaponId;
-          p.attackCooldown = 0;
-          this.events.push(['wpick', p.id, Math.round(drop.x), Math.round(drop.y), drop.weaponIdx]);
-          this.weaponDrops.splice(i, 1);
-          break;
-        }
-      }
-    }
-  }
-
-  updateSmokeAndRings(dt) {
-    for (let i = this.smokeClouds.length - 1; i >= 0; i--) {
-      const s = this.smokeClouds[i];
-      s.life -= dt;
-      if (s.life <= 0) {
-        this.smokeClouds.splice(i, 1);
-        continue;
-      }
-
-      if (this.pvpGraceTimer <= 0) {
-        const r2 = s.radius * s.radius;
-        for (const p of this.players.values()) {
-          if (p.id === s.ownerId || !p.connected || p.downed) continue;
-          if (distSq(s.x, s.y, p.x, p.y) <= r2) {
-            p.smokeDpsAccum += s.dps * dt;
-            if (p.smokeDpsAccum >= 4) {
-              const tickDmg = Math.floor(p.smokeDpsAccum);
-              p.smokeDpsAccum -= tickDmg;
-              this.damagePlayer(p, tickDmg, s.ownerId);
-            }
-          }
-        }
-      }
-    }
-
-    for (let i = this.burstRings.length - 1; i >= 0; i--) {
-      const r = this.burstRings[i];
-      r.life -= dt;
-      if (r.life <= 0) this.burstRings.splice(i, 1);
-    }
-
-    for (let i = this.lightningBolts.length - 1; i >= 0; i--) {
-      const l = this.lightningBolts[i];
-      l.life -= dt;
-      if (l.life <= 0) this.lightningBolts.splice(i, 1);
-    }
-  }
-
-  updateSpawning(dt) {
-    if (this.bossPending) {
-      this.spawnTimer -= dt;
-      if (this.spawnTimer <= 0) {
-        this.bossPending = false;
-        this.spawnEnemy('boss');
-        this.spawnTimer = 0.9;
-      }
-      return;
-    }
-
-    if (this.enemiesToSpawn <= 0) return;
-
-    this.spawnTimer -= dt;
-    if (this.spawnTimer <= 0) {
-      this.spawnTimer = this.spawnInterval;
-      this.enemiesToSpawn -= 1;
-
-      const available = [];
-      for (const def of Object.values(config.ENEMIES)) {
-        if (def.type !== 'boss' && this.wave >= def.minWave) {
-          available.push(def);
-        }
-      }
-      const chosen = pickWeighted(available);
-      this.spawnEnemy(chosen.type);
-    }
-  }
-
-  spawnEnemy(type) {
-    const def = config.ENEMIES[type];
-    const teamSize = Math.max(1, Math.min(config.MAX_PLAYERS_PER_ROOM, this.players.size));
-    const hpScale = (1 + 0.08 * (this.wave - 1)) * (1 + 0.25 * (teamSize - 1));
-    const maxHp = Math.round(def.hp * hpScale);
-
-    // Pick a spawn point along the arena perimeter
-    const m = config.WALL_MARGIN + def.radius;
-    const edge = Math.floor(Math.random() * 4);
-    let x = 0;
-    let y = 0;
-    if (edge === 0) {
-      x = m + Math.random() * (config.ARENA_W - 2 * m);
-      y = m;
-    } else if (edge === 1) {
-      x = config.ARENA_W - m;
-      y = m + Math.random() * (config.ARENA_H - 2 * m);
-    } else if (edge === 2) {
-      x = m + Math.random() * (config.ARENA_W - 2 * m);
-      y = config.ARENA_H - m;
-    } else {
-      x = m;
-      y = m + Math.random() * (config.ARENA_H - 2 * m);
-    }
-
-    this.enemies.push({
-      id: this.nextEntityId++,
-      type,
-      code: ENEMY_TYPE_TO_CODE[type],
-      x,
-      y,
-      hp: maxHp,
-      maxHp,
-      radius: def.radius,
-      speed: def.speed,
-      damage: def.damage,
-      attackCooldown: 0,
-      shootTimer: type === 'boss' ? def.ringInterval : (def.shootInterval || 0) * (0.6 + Math.random() * 0.5),
-      phase: Math.random() * Math.PI * 2,
-      angle: 0
-    });
-  }
-
-  getNearestAlivePlayer(x, y) {
-    let best = null;
-    let bestD2 = Infinity;
-    for (const p of this.players.values()) {
-      if (!p.connected || p.downed) continue;
-      const d2 = distSq(x, y, p.x, p.y);
-      if (d2 < bestD2) {
-        bestD2 = d2;
-        best = p;
+      if (minD2 > bestMinD2) {
+        bestMinD2 = minD2;
+        best = sp;
       }
     }
     return best;
   }
 
-  updateEnemies(dt) {
-    const minX = config.WALL_MARGIN;
-    const maxX = config.ARENA_W - config.WALL_MARGIN;
-    const minY = config.WALL_MARGIN;
-    const maxY = config.ARENA_H - config.WALL_MARGIN;
-
-    for (const e of this.enemies) {
-      if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
-
-      const target = this.getNearestAlivePlayer(e.x, e.y);
-      if (!target) continue;
-
-      const dx = target.x - e.x;
-      const dy = target.y - e.y;
-      const dist = Math.hypot(dx, dy) || 1;
-      const nx = dx / dist;
-      const ny = dy / dist;
-      e.angle = Math.atan2(dy, dx);
-
-      if (e.type === 'bat') {
-        const def = config.ENEMIES.bat;
-        const zig = Math.sin(this.elapsed * def.zigzagFreq + e.phase) * def.zigzagAmp;
-        // Perpendicular vector (-ny, nx)
-        e.x += (nx * e.speed - ny * zig) * dt;
-        e.y += (ny * e.speed + nx * zig) * dt;
-      } else if (e.type === 'archer') {
-        const def = config.ENEMIES.archer;
-        if (dist > def.preferredDist + 35) {
-          e.x += nx * e.speed * dt;
-          e.y += ny * e.speed * dt;
-        } else if (dist < def.preferredDist - 55) {
-          e.x -= nx * e.speed * 0.85 * dt;
-          e.y -= ny * e.speed * 0.85 * dt;
-        } else {
-          // Strafe gently around preferred range
-          const dir = e.phase > Math.PI ? 1 : -1;
-          e.x += -ny * e.speed * 0.5 * dir * dt;
-          e.y += nx * e.speed * 0.5 * dir * dt;
-        }
-
-        e.shootTimer -= dt;
-        if (e.shootTimer <= 0) {
-          e.shootTimer = def.shootInterval;
-          this.enemyBullets.push({
-            id: this.nextEntityId++,
-            x: e.x + nx * (e.radius + 6),
-            y: e.y + ny * (e.radius + 6),
-            vx: nx * def.bulletSpeed,
-            vy: ny * def.bulletSpeed,
-            radius: def.bulletRadius,
-            damage: e.damage,
-            isBoss: 0,
-            life: 3.5
-          });
-        }
-      } else if (e.type === 'boss') {
-        const def = config.ENEMIES.boss;
-        e.x += nx * e.speed * dt;
-        e.y += ny * e.speed * dt;
-
-        e.shootTimer -= dt;
-        if (e.shootTimer <= 0) {
-          e.shootTimer = def.ringInterval;
-          const rotOffset = (this.elapsed * 0.6) % (Math.PI * 2);
-          for (let i = 0; i < def.ringBullets; i++) {
-            const ang = rotOffset + (i / def.ringBullets) * Math.PI * 2;
-            this.enemyBullets.push({
-              id: this.nextEntityId++,
-              x: e.x + Math.cos(ang) * (e.radius + 6),
-              y: e.y + Math.sin(ang) * (e.radius + 6),
-              vx: Math.cos(ang) * def.bulletSpeed,
-              vy: Math.sin(ang) * def.bulletSpeed,
-              radius: def.bulletRadius,
-              damage: e.damage,
-              isBoss: 1,
-              life: 4.5
-            });
-          }
-        }
-      } else {
-        // Slime and Orc walk straight toward nearest alive player
-        e.x += nx * e.speed * dt;
-        e.y += ny * e.speed * dt;
-      }
-
-      e.x = clamp(e.x, minX + e.radius, maxX - e.radius);
-      e.y = clamp(e.y, minY + e.radius, maxY - e.radius);
-      this.resolveObstacles(e, e.radius);
-
-      // Melee contact damage check against all alive connected players
-      const def = config.ENEMIES[e.type];
-      for (const p of this.players.values()) {
-        if (!p.connected || p.downed) continue;
-        const hitR = e.radius + config.PLAYER_RADIUS;
-        if (distSq(e.x, e.y, p.x, p.y) <= hitR * hitR && e.attackCooldown <= 0) {
-          e.attackCooldown = def.attackCooldown || 0.85;
-          this.damagePlayer(p, e.damage);
-        }
-      }
-    }
+  respawnKart(k) {
+    const sp = this.pickSafestSpawn();
+    k.x = sp.x;
+    k.y = sp.y;
+    k.z = sp.z;
+    k.yaw = sp.yaw || 0;
+    k.vx = 0;
+    k.vy = 0;
+    k.vz = 0;
+    k.speed = 0;
+    k.driftDir = 0;
+    k.driftCharge = 0;
+    k.boostTimer = 0;
+    k.hp = k.maxHp;
+    k.respawnTimer = 0;
+    k.spawnInvuln = 1.6;
+    k.weaponId = null;
+    k.weaponAmmo = 0;
+    k.equipLockTimer = 0;
+    this.events.push(['resp', k.id]);
   }
 
-  updatePlayerBullets(dt) {
-    for (let i = this.playerBullets.length - 1; i >= 0; i--) {
-      const b = this.playerBullets[i];
-      if (b.boomerang) {
-        b.age += dt;
-        if (!b.reversed && b.age >= 0.55) {
-          b.reversed = true;
-          b.hitSet.clear();
-        }
-        if (b.reversed) {
-          const owner = this.players.get(b.ownerId);
-          if (owner) {
-            const dx = owner.x - b.x;
-            const dy = owner.y - b.y;
-            const dist = Math.hypot(dx, dy) || 1;
-            if (dist < config.PLAYER_RADIUS + 10) {
-              this.playerBullets.splice(i, 1);
-              continue;
-            }
-            b.vx = (dx / dist) * b.speed;
-            b.vy = (dy / dist) * b.speed;
-          }
-        }
-      }
-      b.x += b.vx * dt;
-      b.y += b.vy * dt;
-      b.life -= dt;
+  applyDamage(victim, amount, attackerId, weaponIdx, knockX = 0, knockZ = 0) {
+    if (!victim || !victim.connected || victim.respawnTimer > 0 || victim.spawnInvuln > 0) return;
 
-      if (
-        b.life <= 0 ||
-        (!b.boomerang && (
-          b.x < config.WALL_MARGIN ||
-          b.x > config.ARENA_W - config.WALL_MARGIN ||
-          b.y < config.WALL_MARGIN ||
-          b.y > config.ARENA_H - config.WALL_MARGIN ||
-          this.isPointBlocked(b.x, b.y, config.PLAYER_BULLET_RADIUS)
-        ))
-      ) {
-        this.playerBullets.splice(i, 1);
-        continue;
-      }
-
-      let hit = false;
-      for (let j = this.enemies.length - 1; j >= 0; j--) {
-        const e = this.enemies[j];
-        if (b.hitSet && b.hitSet.has(`e:${e.id}`)) continue;
-        const hitR = e.radius + config.PLAYER_BULLET_RADIUS;
-        if (distSq(b.x, b.y, e.x, e.y) <= hitR * hitR) {
-          this.applyEnemyDamage(e, j, b.damage, b.ownerId, false);
-          if (b.pierce && b.hitSet) {
-            b.hitSet.add(`e:${e.id}`);
-          } else {
-            hit = true;
-            break;
-          }
-        }
-      }
-
-      if (!hit && b.pvp && this.pvpGraceTimer <= 0) {
-        for (const p of this.players.values()) {
-          if (p.id === b.ownerId || !p.connected || p.downed) continue;
-          if (b.hitSet && b.hitSet.has(`p:${p.id}`)) continue;
-          const hitR = config.PLAYER_RADIUS + config.PLAYER_BULLET_RADIUS;
-          if (distSq(b.x, b.y, p.x, p.y) <= hitR * hitR) {
-            this.damagePlayer(p, b.damage, b.ownerId);
-            if (b.pierce && b.hitSet) {
-              b.hitSet.add(`p:${p.id}`);
-            } else {
-              hit = true;
-              break;
-            }
-          }
-        }
-      }
-
-      if (hit) {
-        this.playerBullets.splice(i, 1);
-      }
-    }
-  }
-
-  applyEnemyDamage(enemy, enemyIdx, damage, attackerId, fromExplosion) {
-    const dmg = Math.round(damage);
-    enemy.hp -= dmg;
-
-    const attacker = this.players.get(attackerId);
-    if (attacker) {
-      attacker.damageDealt += dmg;
-    }
-
-    this.events.push(['dmg', Math.round(enemy.x), Math.round(enemy.y), dmg, fromExplosion ? 1 : 0]);
-
-    if (enemy.hp <= 0) {
-      const ex = enemy.x;
-      const ey = enemy.y;
-      const isBoss = enemy.type === 'boss';
-      this.enemies.splice(enemyIdx, 1);
-      this.teamKills += 1;
-
-      if (attacker) {
-        attacker.kills += 1;
-        if (attacker.vampireHeal > 0 && !attacker.downed) {
-          attacker.hp = Math.min(attacker.maxHp, attacker.hp + attacker.vampireHeal);
-        }
-      }
-
-      this.events.push([
-        'kill',
-        Math.round(ex),
-        Math.round(ey),
-        isBoss ? 1 : 0,
-        attacker ? attacker.colorIndex : 0
-      ]);
-
-      // Drop hearts
-      if (isBoss) {
-        const drops = config.ENEMIES.boss.heartDrops;
-        for (let k = 0; k < drops; k++) {
-          const ang = (k / drops) * Math.PI * 2;
-          this.spawnHeart(ex + Math.cos(ang) * 28, ey + Math.sin(ang) * 28);
-        }
-      } else if (Math.random() < config.HEART_DROP_CHANCE) {
-        this.spawnHeart(ex, ey);
-      }
-
-      // Explosive Hits upgrade: damage nearby enemies, strictly NO chain explosions
-      if (!fromExplosion && attacker && attacker.explosiveDmg > 0) {
-        const expRadius = 96;
-        const expR2 = expRadius * expRadius;
-        this.events.push(['exp', Math.round(ex), Math.round(ey)]);
-        for (let k = this.enemies.length - 1; k >= 0; k--) {
-          const other = this.enemies[k];
-          if (distSq(ex, ey, other.x, other.y) <= expR2) {
-            this.applyEnemyDamage(other, k, attacker.explosiveDmg, attackerId, true);
-          }
-        }
-      }
-    }
-  }
-
-  spawnHeart(x, y) {
-    const m = config.WALL_MARGIN + 20;
-    this.hearts.push({
-      id: this.nextEntityId++,
-      x: clamp(x, m, config.ARENA_W - m),
-      y: clamp(y, m, config.ARENA_H - m),
-      life: config.HEART_LIFETIME
-    });
-  }
-
-  updateEnemyBullets(dt) {
-    for (let i = this.enemyBullets.length - 1; i >= 0; i--) {
-      const b = this.enemyBullets[i];
-      b.x += b.vx * dt;
-      b.y += b.vy * dt;
-      b.life -= dt;
-
-      if (
-        b.life <= 0 ||
-        b.x < config.WALL_MARGIN ||
-        b.x > config.ARENA_W - config.WALL_MARGIN ||
-        b.y < config.WALL_MARGIN ||
-        b.y > config.ARENA_H - config.WALL_MARGIN ||
-        this.isPointBlocked(b.x, b.y, b.radius)
-      ) {
-        this.enemyBullets.splice(i, 1);
-        continue;
-      }
-
-      for (const p of this.players.values()) {
-        if (!p.connected || p.downed) continue;
-        const hitR = config.PLAYER_RADIUS + b.radius;
-        if (distSq(b.x, b.y, p.x, p.y) <= hitR * hitR) {
-          this.damagePlayer(p, b.damage);
-          this.enemyBullets.splice(i, 1);
-          break;
-        }
-      }
-    }
-  }
-
-  damagePlayer(p, amount, attackerId = null) {
-    if (p.downed || p.invulnTimer > 0) return;
-
-    if (p.shieldPips > 0) {
-      p.shieldPips -= 1;
-      p.invulnTimer = config.PLAYER_HIT_INVULN;
-      this.events.push(['shd', p.id]);
+    if (victim.shieldHp > 0 && victim.shieldTimer > 0) {
+      victim.shieldHp -= 1;
+      if (victim.shieldHp <= 0) victim.shieldTimer = 0;
+      victim.vx += knockX * 0.45;
+      victim.vz += knockZ * 0.45;
+      this.events.push(['shd', victim.id]);
       return;
     }
 
-    const dmg = Math.round(amount);
-    p.hp -= dmg;
-    p.invulnTimer = config.PLAYER_HIT_INVULN;
-    this.events.push(['hurt', p.id]);
+    const dmg = Math.max(1, Math.round(amount));
+    victim.hp = Math.max(0, victim.hp - dmg);
+    victim.vx += knockX;
+    victim.vz += knockZ;
+    victim.vy = Math.max(victim.vy, Math.min(18, Math.hypot(knockX, knockZ) * 0.35));
 
     const attacker = attackerId ? this.players.get(attackerId) : null;
-    if (attacker) {
+    if (attacker && attacker.id !== victim.id) {
       attacker.damageDealt += dmg;
-      this.events.push(['dmg', Math.round(p.x), Math.round(p.y), dmg, 1]);
+      this.events.push(['hit', attacker.id, victim.id, dmg]);
     }
+    this.events.push(['hurt', victim.id, dmg]);
 
-    if (p.hp <= 0) {
-      if (p.secondWindAvailable) {
-        p.secondWindAvailable = false;
-        p.hp = Math.max(1, Math.ceil(p.maxHp * 0.30));
-        p.invulnTimer = 1.6;
-        if (p.secondWindBonusShield > 0) {
-          p.shieldPips += p.secondWindBonusShield;
-        }
-        this.events.push(['rev', p.id, Math.round(p.x), Math.round(p.y)]);
-      } else {
-        p.hp = 0;
-        p.downed = true;
-        p.frozenTimer = 0;
-        p.reviveProgress = 0;
-        if (attacker) {
-          attacker.kills += 1;
-          this.events.push(['pvp', attacker.name, p.name, Math.round(p.x), Math.round(p.y)]);
-        }
+    if (victim.hp <= 0) {
+      victim.respawnTimer = 3.0;
+      victim.deaths += 1;
+      victim.weaponId = null;
+      victim.weaponAmmo = 0;
+      victim.equipLockTimer = 0;
+      victim.shieldTimer = 0;
+      victim.shieldHp = 0;
+      victim.boostTimer = 0;
+
+      if (attacker && attacker.id !== victim.id) {
+        attacker.kills += 1;
+        this.teamKills += 1;
+      }
+
+      this.events.push(['exp', round2(victim.x), round2(victim.y + 1.2), round2(victim.z), 12]);
+      this.events.push(['kill', attacker ? attacker.id : '', victim.id, weaponIdx >= 0 ? weaponIdx : -1]);
+    }
+  }
+
+  detonateExplosion(x, y, z, radius, maxDmg, attackerId, weaponIdx) {
+    this.events.push(['exp', round2(x), round2(y), round2(z), radius]);
+    const r2 = radius * radius;
+    for (const k of this.players.values()) {
+      if (!k.connected || k.respawnTimer > 0) continue;
+      const dx = k.x - x;
+      const dy = (k.y + 1.0) - y;
+      const dz = k.z - z;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 <= r2) {
+        const d = Math.sqrt(d2) || 0.01;
+        const falloff = d <= 3.5 ? 1 : 1 - ((d - 3.5) / Math.max(1, radius - 3.5)) * 0.65;
+        const dmg = maxDmg * falloff;
+        const knock = 34 * falloff;
+        const horiz = Math.hypot(dx, dz) || 1;
+        this.applyDamage(k, dmg, attackerId, weaponIdx, (dx / horiz) * knock, (dz / horiz) * knock);
       }
     }
   }
 
-  updateHearts(dt) {
-    for (let i = this.hearts.length - 1; i >= 0; i--) {
-      const h = this.hearts[i];
-      h.life -= dt;
-      if (h.life <= 0) {
-        this.hearts.splice(i, 1);
+  updateBotInput(bot, dt) {
+    const fx = -Math.sin(bot.yaw);
+    const fz = -Math.cos(bot.yaw);
+    const rx = Math.cos(bot.yaw);
+    const rz = -Math.sin(bot.yaw);
+
+    // Stuck recovery
+    if (bot.aiReverseTimer > 0) {
+      bot.aiReverseTimer = Math.max(0, bot.aiReverseTimer - dt);
+      bot.input.throttle = -1;
+      bot.input.steer = bot.aiTurnBias;
+      bot.input.drift = false;
+      bot.input.fire = false;
+      return;
+    }
+
+    if (Math.abs(bot.speed) < 7) {
+      bot.aiStuckTimer += dt;
+      if (bot.aiStuckTimer > 0.75) {
+        bot.aiStuckTimer = 0;
+        bot.aiReverseTimer = 0.65;
+        bot.aiTurnBias = -bot.aiTurnBias;
+        return;
+      }
+    } else {
+      bot.aiStuckTimer = 0;
+    }
+
+    // Find nearest alive rival kart
+    let nearestRival = null;
+    let nearestRivalD2 = Infinity;
+    for (const other of this.players.values()) {
+      if (other.id === bot.id || !other.connected || other.respawnTimer > 0) continue;
+      const dx = other.x - bot.x;
+      const dz = other.z - bot.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < nearestRivalD2) {
+        nearestRivalD2 = d2;
+        nearestRival = other;
+      }
+    }
+
+    // Target either a Mystery Box (if unarmed) or nearest rival (if armed)
+    let tx = 0;
+    let tz = 0;
+    let hasGoal = false;
+    let bestBox = null;
+
+    if (!bot.weaponId) {
+      let bestScore = Infinity;
+      for (const b of this.boxes) {
+        const dx = b.x - bot.x;
+        const dz = b.z - bot.z;
+        const dyPenalty = Math.abs(b.y - bot.y) > 4 ? 5500 : 0;
+        const sc = dx * dx + dz * dz + dyPenalty;
+        if (sc < bestScore) {
+          bestScore = sc;
+          bestBox = b;
+        }
+      }
+      if (bestBox) {
+        tx = bestBox.x;
+        tz = bestBox.z;
+        hasGoal = true;
+      }
+    }
+
+    if (!hasGoal && nearestRival) {
+      tx = nearestRival.x;
+      tz = nearestRival.z;
+      hasGoal = true;
+    }
+
+    // If target is on a different height level and far away, guide bot into closest ramp run-up
+    const goalY = (!bot.weaponId && bestBox) ? bestBox.y : (nearestRival ? nearestRival.y : 0);
+    if (hasGoal && Math.abs(bot.y) < 3 && goalY > 7) {
+      let bestRampD2 = Infinity;
+      for (const r of this.mapDef.ramps) {
+        const midX = (r.x0 + r.x1) / 2;
+        const midZ = (r.z0 + r.z1) / 2;
+        const inLaneX = bot.x >= r.x0 + 2 && bot.x <= r.x1 - 2;
+        const inLaneZ = bot.z >= r.z0 + 2 && bot.z <= r.z1 - 2;
+        let rcx = midX;
+        let rcz = midZ;
+        if (r.dir === 'z+' || r.dir === 'z-') {
+          rcz = inLaneX ? (r.dir === 'z+' ? r.z1 + 4 : r.z0 - 4) : (r.dir === 'z+' ? r.z0 - 7 : r.z1 + 7);
+        } else {
+          rcx = inLaneZ ? (r.dir === 'x+' ? r.x1 + 4 : r.x0 - 4) : (r.dir === 'x+' ? r.x0 - 7 : r.x1 + 7);
+        }
+        const d2 = (rcx - bot.x) ** 2 + (rcz - bot.z) ** 2;
+        if (d2 < bestRampD2) {
+          bestRampD2 = d2;
+          tx = rcx;
+          tz = rcz;
+        }
+      }
+    }
+
+    const dx = tx - bot.x;
+    const dz = tz - bot.z;
+    const dist = Math.hypot(dx, dz) || 1;
+    const forwardDot = (fx * dx + fz * dz) / dist;
+    const rightDot = (rx * dx + rz * dz) / dist;
+
+    let steer = clamp(-rightDot * 2.1, -1, 1);
+
+    // Dual-whisker obstacle avoidance along rounded corners & curved arena walls
+    const probeX = bot.x + fx * 11;
+    const probeZ = bot.z + fz * 11;
+    if (KartPhysics.isPointSolid3D(this.mapDef, probeX, bot.y + 1.0, probeZ, 1.6)) {
+      const leftOpen = !KartPhysics.isPointSolid3D(this.mapDef, bot.x + (fx - rx * 0.55) * 11, bot.y + 1.0, bot.z + (fz - rz * 0.55) * 11, 1.4);
+      const rightOpen = !KartPhysics.isPointSolid3D(this.mapDef, bot.x + (fx + rx * 0.55) * 11, bot.y + 1.0, bot.z + (fz + rz * 0.55) * 11, 1.4);
+      if (leftOpen && !rightOpen) steer = 1;
+      else if (rightOpen && !leftOpen) steer = -1;
+      else steer = bot.aiTurnBias;
+    }
+
+    bot.input.throttle = 1;
+    bot.input.steer = steer;
+    bot.input.drift = Math.abs(rightDot) > 0.65 && bot.speed > 26;
+    bot.input.jump = false;
+    bot.input.fire = false;
+
+    // Smart weapon usage
+    if (bot.weaponId && bot.weaponAmmo > 0 && bot.equipLockTimer <= 0 && nearestRival) {
+      const rDist = Math.sqrt(nearestRivalD2);
+      const rdx = nearestRival.x - bot.x;
+      const rdz = nearestRival.z - bot.z;
+      const rForward = (fx * rdx + fz * rdz) / (rDist || 1);
+      const sameHeight = Math.abs(nearestRival.y - bot.y) < 5.5;
+
+      if (bot.weaponId === 'shield' && rDist < 48) {
+        bot.input.fire = true;
+      } else if (bot.weaponId === 'boost' && rDist > 22) {
+        bot.input.fire = true;
+      } else if (bot.weaponId === 'mine' && (rDist < 22 || Math.abs(bot.z) < 22)) {
+        bot.input.fire = true;
+      } else if ((bot.weaponId === 'rocket' || bot.weaponId === 'mg' || bot.weaponId === 'bomb') && sameHeight && rDist < 62 && rForward > 0.85) {
+        bot.input.fire = true;
+      }
+    }
+  }
+
+  step(dt) {
+    this.elapsed += dt;
+    if (this.phase !== 'playing') return;
+
+    // Require at least one connected human player (keep bots paused if solo human drops briefly)
+    let hasConnectedHuman = false;
+    const connectedKarts = [];
+    for (const k of this.players.values()) {
+      if (k.connected) {
+        connectedKarts.push(k);
+        if (!k.isBot) hasConnectedHuman = true;
+      }
+    }
+    if (!hasConnectedHuman && connectedKarts.length === 0) return;
+    if (!hasConnectedHuman) {
+      const anyHumanExists = Array.from(this.players.values()).some((k) => !k.isBot);
+      if (anyHumanExists) return;
+    }
+
+    // 3-2-1-GO countdown freeze before driving, bots, and match clock start
+    if (this.countdownTimer > 0) {
+      this.countdownTimer = Math.max(0, this.countdownTimer - dt);
+      for (const k of connectedKarts) {
+        k.vx = 0;
+        k.vy = 0;
+        k.vz = 0;
+        k.speed = 0;
+        k.input.jump = false;
+      }
+      return;
+    }
+
+    this.timeRemaining = Math.max(0, this.timeRemaining - dt);
+    if (this.timeRemaining <= 0) {
+      this.endReason = 'time_up';
+      this.phase = 'gameover';
+      this.projectiles = [];
+      this.mines = [];
+      if (this.onPhaseChange) this.onPhaseChange('gameover', this.wave);
+      return;
+    }
+
+    // 1. Update kart timers, respawns, AI bot steering, physics, and hold-fire weapons
+    const aliveKarts = [];
+    for (const k of connectedKarts) {
+      if (k.fireCooldown > 0) k.fireCooldown = Math.max(0, k.fireCooldown - dt);
+      if (k.equipLockTimer > 0) k.equipLockTimer = Math.max(0, k.equipLockTimer - dt);
+      if (k.spawnInvuln > 0) k.spawnInvuln = Math.max(0, k.spawnInvuln - dt);
+      if (k.shieldTimer > 0) {
+        k.shieldTimer = Math.max(0, k.shieldTimer - dt);
+        if (k.shieldTimer <= 0) k.shieldHp = 0;
+      }
+
+      if (k.respawnTimer > 0) {
+        k.respawnTimer = Math.max(0, k.respawnTimer - dt);
+        k.input.jump = false;
+        if (k.respawnTimer <= 0) {
+          this.respawnKart(k);
+        } else {
+          continue;
+        }
+      }
+
+      if (k.isBot) {
+        this.updateBotInput(k, dt);
+      }
+
+      aliveKarts.push(k);
+      const ev = KartPhysics.stepKart(k, k.input, dt, this.mapDef);
+      k.input.jump = false;
+      if (ev.triggeredJumpPad) this.events.push(['jpad', k.id]);
+      if (ev.triggeredBoostPad) this.events.push(['bpad', k.id]);
+
+      if (k.input.fire && k.weaponId) {
+        this.fireKartWeapon(k);
+      }
+
+      // Interactive Map Zones (Healing Springs, Acid/Lava Hazards, Warp Portals)
+      for (const z of (this.mapDef.zones || [])) {
+        if (Math.abs(k.y - z.y) > 3.2) continue;
+        const dx = k.x - z.x;
+        const dz = k.z - z.z;
+        if (dx * dx + dz * dz <= z.r * z.r) {
+          if (z.type === 'heal') {
+            k.zoneHealFrac += 10 * dt;
+            if (k.zoneHealFrac >= 1) {
+              const whole = Math.floor(k.zoneHealFrac);
+              k.zoneHealFrac -= whole;
+              if (k.hp < k.maxHp) {
+                k.hp = Math.min(k.maxHp, k.hp + whole);
+              }
+            }
+          } else if (z.type === 'hazard') {
+            k.hazardSlowTimer = 0.25;
+            if (k.hazardCooldown <= 0) {
+              k.hazardCooldown = 0.8;
+              k.vy = Math.max(k.vy, z.bounceVy || 10);
+              this.applyDamage(k, z.dmg || 14, null, -1, 0, 0);
+            }
+          } else if (z.type === 'portal' && k.portalCooldown <= 0) {
+            k.portalCooldown = 2.8;
+            this.events.push(['portal', k.id, round2(k.x), round2(k.y), round2(k.z), z.tx, z.ty, z.tz]);
+            k.x = z.tx;
+            k.y = z.ty;
+            k.z = z.tz;
+            k.vy = Math.max(k.vy, 6);
+          }
+        }
+      }
+    }
+
+    // 2. Kart-to-kart 3D bump collisions + Turbo Ramming damage
+    const minDist = KartPhysics.KART_RADIUS * 2;
+    const minDistSq = minDist * minDist;
+    for (let i = 0; i < aliveKarts.length; i++) {
+      for (let j = i + 1; j < aliveKarts.length; j++) {
+        const a = aliveKarts[i];
+        const b = aliveKarts[j];
+        if (Math.abs(a.y - b.y) >= KartPhysics.KART_HEIGHT) continue;
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 >= minDistSq) continue;
+
+        const d = Math.sqrt(d2) || 0.001;
+        const nx = dx / d;
+        const nz = dz / d;
+        const overlap = (minDist - d) * 0.5;
+        a.x -= nx * overlap;
+        a.z -= nz * overlap;
+        b.x += nx * overlap;
+        b.z += nz * overlap;
+
+        const rvx = b.vx - a.vx;
+        const rvz = b.vz - a.vz;
+        const vn = rvx * nx + rvz * nz;
+        if (vn < 0) {
+          const impulse = -vn * 0.72;
+          a.vx -= nx * impulse;
+          a.vz -= nz * impulse;
+          b.vx += nx * impulse;
+          b.vz += nz * impulse;
+
+          // Nitro boost ram damage
+          if (a.boostTimer > 0.1 && b.boostTimer <= 0 && -vn > 34) {
+            this.applyDamage(b, 22, a.id, 5, nx * 28, nz * 28);
+          } else if (b.boostTimer > 0.1 && a.boostTimer <= 0 && -vn > 34) {
+            this.applyDamage(a, 22, b.id, 5, -nx * 28, -nz * 28);
+          }
+        }
+      }
+    }
+
+    // 3. Stash Bags (individual 3-5s replacement timers, max 8 active bags, unarmed pickup only)
+    const minDelay = Number(config.STASH_SPAWN_MIN_DELAY_S) || 3;
+    const maxDelay = Number(config.STASH_SPAWN_MAX_DELAY_S) || 5;
+    const maxBags = Number(config.STASH_MAX_BAGS) || 8;
+
+    for (let ti = this.pendingBagSpawns.length - 1; ti >= 0; ti--) {
+      const pending = this.pendingBagSpawns[ti];
+      pending.timer -= dt;
+      if (pending.timer <= 0) {
+        this.pendingBagSpawns.splice(ti, 1);
+        if (this.boxes.length < maxBags) {
+          const spot = this.findSafeStashSpot(pending.avoidSpot);
+          const bag = {
+            id: this.nextBagId++,
+            x: round2(spot.x),
+            y: round2(spot.y),
+            z: round2(spot.z)
+          };
+          this.boxes.push(bag);
+          this.events.push(['bag_drop', bag.id, bag.x, bag.y, bag.z]);
+        }
+      }
+    }
+
+    const boxTouchR2 = (KartPhysics.KART_RADIUS + 2.4) * (KartPhysics.KART_RADIUS + 2.4);
+    for (let bi = this.boxes.length - 1; bi >= 0; bi--) {
+      const box = this.boxes[bi];
+      for (const k of aliveKarts) {
+        if (k.weaponId) continue; // Already holding a weapon: drive right through without collecting
+        if (Math.abs((k.y + 1.0) - (box.y + 1.4)) > 2.8) continue;
+        const dx = k.x - box.x;
+        const dz = k.z - box.z;
+        if (dx * dx + dz * dz <= boxTouchR2) {
+          const wIdx = Math.floor(Math.random() * KartPhysics.WEAPONS_3D.length);
+          const wDef = KartPhysics.WEAPONS_3D[wIdx];
+          k.weaponId = wDef.id;
+          k.weaponAmmo = wDef.ammo;
+          k.fireCooldown = 0;
+          k.equipLockTimer = 1.45;
+
+          const bx = round2(box.x);
+          const by = round2(box.y);
+          const bz = round2(box.z);
+          this.boxes.splice(bi, 1);
+          this.events.push(['box', k.id, bx, by, bz, wIdx]);
+
+          if (this.boxes.length + this.pendingBagSpawns.length < maxBags) {
+            const delay = minDelay + Math.random() * Math.max(0, maxDelay - minDelay);
+            this.pendingBagSpawns.push({
+              timer: delay,
+              avoidSpot: { x: bx, y: by, z: bz }
+            });
+          }
+          break;
+        }
+      }
+    }
+
+    // 4. Projectiles (Rocket, Machine Gun, Lobbed Bomb)
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      p.life -= dt;
+      if (p.kind === 'bomb') {
+        p.vy -= 60 * dt;
+      }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+
+      if (p.kind === 'bomb') {
+        const floorY = KartPhysics.getSupportY(this.mapDef, p.x, p.y, p.z) + 0.7;
+        if (p.y <= floorY) {
+          p.y = floorY;
+          if (p.bounces > 0 && Math.abs(p.vy) > 6) {
+            p.vy = Math.abs(p.vy) * 0.55;
+            p.bounces -= 1;
+          } else {
+            p.life = 0;
+          }
+        }
+      }
+
+      // Direct kart hit check
+      let hitKart = null;
+      for (const k of aliveKarts) {
+        if (k.id === p.ownerId) continue;
+        const hitR = KartPhysics.KART_RADIUS + (p.kind === 'mg' ? 0.6 : 1.0);
+        const dx = k.x - p.x;
+        const dy = (k.y + 1.1) - p.y;
+        const dz = k.z - p.z;
+        if (dx * dx + dz * dz <= hitR * hitR && Math.abs(dy) < 2.3) {
+          hitKart = k;
+          break;
+        }
+      }
+
+      if (hitKart) {
+        if (p.kind === 'rocket') {
+          this.detonateExplosion(p.x, p.y, p.z, 12, 55, p.ownerId, 0);
+        } else if (p.kind === 'bomb') {
+          this.detonateExplosion(p.x, p.y, p.z, 15, 62, p.ownerId, 3);
+        } else {
+          const spd = Math.hypot(p.vx, p.vz) || 1;
+          this.applyDamage(hitKart, 15, p.ownerId, 1, (p.vx / spd) * 8, (p.vz / spd) * 8);
+        }
+        this.projectiles.splice(i, 1);
         continue;
       }
 
-      // Find nearest alive player within magnet/pickup range
-      let pullPlayer = null;
-      let pullDist = Infinity;
-      let picked = false;
+      // Wall / solid / expiry check
+      const hitWall = KartPhysics.isPointSolid3D(this.mapDef, p.x, p.y, p.z, 0.45);
+      if (p.life <= 0 || hitWall) {
+        if (p.kind === 'rocket') {
+          this.detonateExplosion(p.x, p.y, p.z, 12, 55, p.ownerId, 0);
+        } else if (p.kind === 'bomb') {
+          if (hitWall && p.bounces > 0) {
+            p.vx *= -0.5;
+            p.vz *= -0.5;
+            p.bounces = 0;
+            continue;
+          }
+          this.detonateExplosion(p.x, p.y, p.z, 15, 62, p.ownerId, 3);
+        }
+        this.projectiles.splice(i, 1);
+      }
+    }
 
-      for (const p of this.players.values()) {
-        if (!p.connected || p.downed) continue;
-        const d = Math.hypot(p.x - h.x, p.y - h.y);
-        const touchR = config.PLAYER_RADIUS + config.HEART_RADIUS;
-        if (d <= touchR) {
-          p.hp = Math.min(p.maxHp, p.hp + config.HEART_HEAL);
-          this.events.push(['heal', Math.round(h.x), Math.round(h.y)]);
-          this.hearts.splice(i, 1);
-          picked = true;
+    // 5. Armed Spore Mines
+    const mineTriggerR2 = 4.3 * 4.3;
+    for (let i = this.mines.length - 1; i >= 0; i--) {
+      const m = this.mines[i];
+      m.life -= dt;
+      if (m.life <= 0) {
+        this.mines.splice(i, 1);
+        continue;
+      }
+      if (m.armTimer > 0) {
+        m.armTimer = Math.max(0, m.armTimer - dt);
+        continue;
+      }
+      for (const k of aliveKarts) {
+        if (k.id === m.ownerId) continue;
+        if (Math.abs(k.y - m.y) > 2.5) continue;
+        const dx = k.x - m.x;
+        const dz = k.z - m.z;
+        if (dx * dx + dz * dz <= mineTriggerR2) {
+          this.detonateExplosion(m.x, m.y + 0.8, m.z, 11.5, 52, m.ownerId, 2);
+          this.mines.splice(i, 1);
           break;
         }
-        const pickupR = config.PLAYER_PICKUP_RANGE + p.pickupRangeBonus;
-        if (d <= pickupR && d < pullDist) {
-          pullDist = d;
-          pullPlayer = p;
-        }
-      }
-
-      if (!picked && pullPlayer && pullDist > 1) {
-        const pullSpeed = 240;
-        h.x += ((pullPlayer.x - h.x) / pullDist) * pullSpeed * dt;
-        h.y += ((pullPlayer.y - h.y) / pullDist) * pullSpeed * dt;
       }
     }
-  }
-
-  updateCoopMechanics(dt) {
-    const alivePlayers = [];
-    const downedPlayers = [];
-    for (const p of this.players.values()) {
-      if (!p.connected) continue;
-      if (p.downed) downedPlayers.push(p);
-      else alivePlayers.push(p);
-    }
-
-    // Healing aura (co-op upgrade)
-    for (const healer of alivePlayers) {
-      if (healer.healingAura <= 0) continue;
-      for (const ally of alivePlayers) {
-        if (ally.id === healer.id || ally.hp >= ally.maxHp) continue;
-        if (distSq(healer.x, healer.y, ally.x, ally.y) <= 165 * 165) {
-          ally.healFrac += healer.healingAura * dt;
-          if (ally.healFrac >= 1) {
-            const whole = Math.floor(ally.healFrac);
-            ally.healFrac -= whole;
-            ally.hp = Math.min(ally.maxHp, ally.hp + whole);
-          }
-        }
-      }
-    }
-
-    // Revive downed teammates by standing close for 3 seconds
-    const revR2 = config.REVIVE_RADIUS * config.REVIVE_RADIUS;
-    for (const d of downedPlayers) {
-      let bestReviver = null;
-      for (const a of alivePlayers) {
-        if (distSq(a.x, a.y, d.x, d.y) <= revR2) {
-          if (!bestReviver || a.reviveSpeedMult > bestReviver.reviveSpeedMult) {
-            bestReviver = a;
-          }
-        }
-      }
-
-      if (bestReviver) {
-        d.reviveProgress += (dt / config.REVIVE_DURATION) * bestReviver.reviveSpeedMult;
-        if (d.reviveProgress >= 1) {
-          d.downed = false;
-          d.reviveProgress = 0;
-          d.hp = Math.max(1, Math.ceil(d.maxHp * config.REVIVE_HP_RATIO));
-          d.invulnTimer = 1.0;
-          bestReviver.revives += 1;
-          this.events.push(['rev', d.id, Math.round(d.x), Math.round(d.y)]);
-        }
-      } else if (d.reviveProgress > 0) {
-        d.reviveProgress = Math.max(0, d.reviveProgress - dt * 0.45);
-      }
-    }
-  }
-
-  checkGameOver() {
-    let connectedCount = 0;
-    let aliveCount = 0;
-    for (const p of this.players.values()) {
-      if (!p.connected) continue;
-      connectedCount += 1;
-      if (!p.downed) aliveCount += 1;
-    }
-    if (connectedCount > 0 && aliveCount === 0) {
-      this.endReason = 'wiped';
-      this.phase = 'gameover';
-      this.playerBullets = [];
-      this.enemyBullets = [];
-      if (this.onPhaseChange) this.onPhaseChange('gameover', this.wave);
-      return true;
-    }
-    return false;
-  }
-
-  handleWaveCleared() {
-    this.enemyBullets = [];
-    this.playerBullets = [];
-
-    // Heal alive players 25% max HP, and auto-revive downed players at 50% HP
-    for (const p of this.players.values()) {
-      if (p.downed) {
-        p.downed = false;
-        p.reviveProgress = 0;
-        p.hp = Math.max(1, Math.ceil(p.maxHp * config.WAVE_CLEAR_REVIVE_HP_RATIO));
-        this.events.push(['rev', p.id, Math.round(p.x), Math.round(p.y)]);
-      } else {
-        p.hp = Math.min(p.maxHp, p.hp + Math.ceil(p.maxHp * config.WAVE_CLEAR_HEAL_RATIO));
-      }
-      p.invulnTimer = 0.8;
-    }
-
-    // Flow directly into the next wave without interrupting gameplay with an upgrade modal
-    this.events.push(['wave_clear', this.wave]);
-    this.startNextWave();
-    if (this.onPhaseChange) this.onPhaseChange('playing', this.wave);
-  }
-
-  rollRarity(afterBoss) {
-    const w = afterBoss ? config.RARITY_WEIGHTS_BOSS : config.RARITY_WEIGHTS_NORMAL;
-    const total = w.common + w.rare + w.legendary;
-    let r = Math.random() * total;
-    if (r < w.common) return config.RARITIES.common;
-    r -= w.common;
-    if (r < w.rare) return config.RARITIES.rare;
-    return config.RARITIES.legendary;
-  }
-
-  rollUpgradeChoices(player, isCoop, afterBoss) {
-    const pool = UPGRADE_DEFS.filter((u) => {
-      if (u.coopOnly && !isCoop) return false;
-      if (u.canOffer && !u.canOffer(player)) return false;
-      return true;
-    });
-
-    // Shuffle pool and take up to 3 unique cards
-    const shuffled = pool.slice();
-    for (let i = shuffled.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-    }
-
-    const picked = shuffled.slice(0, config.UPGRADE_CHOICES);
-    return picked.map((def, idx) => {
-      const rarity = this.rollRarity(afterBoss);
-      return {
-        idx,
-        id: def.id,
-        name: def.name,
-        desc: def.formatDesc(rarity.mult),
-        rarity: rarity.id,
-        rarityLabel: rarity.label,
-        rarityColor: rarity.color,
-        mult: rarity.mult
-      };
-    });
-  }
-
-  pickUpgrade(playerId, choiceIndex) {
-    if (this.phase !== 'upgrade') return false;
-    const p = this.players.get(playerId);
-    if (!p || !p.upgradeChoices) return false;
-    if (!Number.isInteger(choiceIndex) || choiceIndex < 0 || choiceIndex >= p.upgradeChoices.length) {
-      return false;
-    }
-
-    const card = p.upgradeChoices[choiceIndex];
-    const def = UPGRADE_DEFS.find((u) => u.id === card.id);
-    if (def) {
-      def.apply(p, card.mult);
-    }
-    p.upgradeChoices = null;
-    this.checkUpgradeComplete();
-    return true;
-  }
-
-  autoPickRemainingUpgrades() {
-    for (const p of this.players.values()) {
-      if (p.upgradeChoices && p.upgradeChoices.length > 0) {
-        const randIdx = Math.floor(Math.random() * p.upgradeChoices.length);
-        const card = p.upgradeChoices[randIdx];
-        const def = UPGRADE_DEFS.find((u) => u.id === card.id);
-        if (def) def.apply(p, card.mult);
-        p.upgradeChoices = null;
-      }
-    }
-    this.startNextWave();
-    if (this.onPhaseChange) this.onPhaseChange('playing', this.wave);
-  }
-
-  checkUpgradeComplete() {
-    if (this.phase !== 'upgrade') return;
-    for (const p of this.players.values()) {
-      if (p.connected && p.upgradeChoices) {
-        return; // Still waiting on at least one player
-      }
-    }
-    this.startNextWave();
-    if (this.onPhaseChange) this.onPhaseChange('playing', this.wave);
-  }
-
-  getUpgradeStateForPlayer(playerId) {
-    const p = this.players.get(playerId);
-    return p && p.upgradeChoices
-      ? p.upgradeChoices.map(({ idx, id, name, desc, rarity, rarityLabel, rarityColor }) => ({
-        idx, id, name, desc, rarity, rarityLabel, rarityColor
-      }))
-      : null;
   }
 
   buildSnapshot() {
-    const waitingFor = [];
-    if (this.phase === 'upgrade') {
-      for (const p of this.players.values()) {
-        if (p.connected && p.upgradeChoices) waitingFor.push(p.name);
-      }
-    }
-
-    const playersArr = [];
-    for (const p of this.players.values()) {
-      const wIdx = p.weaponId ? config.WEAPONS.findIndex((w) => w.id === p.weaponId) : -1;
-      playersArr.push({
-        i: p.id,
-        n: p.name,
-        c: p.colorIndex,
-        x: Math.round(p.x),
-        y: Math.round(p.y),
-        a: Math.round(p.aimAngle * 100) / 100,
-        h: Math.ceil(p.hp),
-        m: p.maxHp,
-        d: p.downed ? 1 : 0,
-        rp: Math.round(p.reviveProgress * 100) / 100,
-        sh: p.shieldPips,
-        k: p.kills,
-        dm: Math.round(p.damageDealt),
-        rv: p.revives,
-        cn: p.connected ? 1 : 0,
-        sq: p.lastAckSeq,
-        sm: Math.round(p.speedMult * (p.boostTimer > 0 ? 1.45 : 1) * 100) / 100,
-        wp: wIdx,
-        cd: Math.round(p.attackCooldown * 10) / 10,
-        fr: Math.round(p.frozenTimer * 10) / 10
+    const kartsArr = [];
+    for (const k of this.players.values()) {
+      kartsArr.push({
+        i: k.id,
+        n: k.name,
+        c: k.colorIndex,
+        ks: k.kartStyle,
+        x: round2(k.x),
+        y: round2(k.y),
+        z: round2(k.z),
+        yw: round3(k.yaw),
+        pt: round2(k.pitch),
+        rl: round2(k.roll),
+        vx: round2(k.vx),
+        vy: round2(k.vy),
+        vz: round2(k.vz),
+        sp: round2(k.speed),
+        st: round2(k.steerAngle),
+        dr: k.driftDir,
+        dc: round2(k.driftCharge),
+        bt: round2(k.boostTimer),
+        jc: round2(k.jumpPadCooldown),
+        hc: round2(k.hopCooldown),
+        gr: k.grounded ? 1 : 0,
+        hp: Math.ceil(k.hp),
+        sc: k.kills,
+        dt: k.deaths,
+        rt: round2(k.respawnTimer),
+        wi: weaponIndexOf(k.weaponId),
+        wa: k.weaponAmmo,
+        sh: k.shieldTimer > 0 && k.shieldHp > 0 ? 1 : 0,
+        si: k.spawnInvuln > 0 ? 1 : 0,
+        hs: k.hazardSlowTimer > 0 ? 1 : 0,
+        cn: k.connected ? 1 : 0,
+        bo: k.isBot ? 1 : 0,
+        sq: k.lastAckSeq
       });
     }
 
-    const enemiesArr = this.enemies.map((e) => ({
-      i: e.id,
-      tp: e.code,
-      x: Math.round(e.x),
-      y: Math.round(e.y),
-      h: Math.ceil(e.hp),
-      m: e.maxHp,
-      a: Math.round(e.angle * 100) / 100
-    }));
-
-    const bulletsArr = this.playerBullets.map((b) => [
-      b.id,
-      Math.round(b.x),
-      Math.round(b.y),
-      b.colorIndex,
-      b.boomerang ? 1 : 0
+    const boxesArr = this.boxes.map((b) => [b.id, round2(b.x), round2(b.y), round2(b.z)]);
+    const projArr = this.projectiles.map((p) => [
+      p.id,
+      PROJ_KIND_CODE[p.kind] || 0,
+      round2(p.x),
+      round2(p.y),
+      round2(p.z),
+      round2(p.yaw)
     ]);
-
-    const enemyBulletsArr = this.enemyBullets.map((b) => [
-      b.id,
-      Math.round(b.x),
-      Math.round(b.y),
-      b.isBoss
-    ]);
-
-    const heartsArr = this.hearts.map((h) => [
-      h.id,
-      Math.round(h.x),
-      Math.round(h.y)
-    ]);
-
-    const smokeArr = this.smokeClouds.map((s) => [
-      s.id,
-      Math.round(s.x),
-      Math.round(s.y),
-      Math.round(s.radius),
-      s.ownerId,
-      Math.round(s.life * 10) / 10
-    ]);
-
-    const burstArr = this.burstRings.map((r) => [
-      r.id,
-      r.kind,
-      Math.round(r.x),
-      Math.round(r.y),
-      Math.round(r.radius),
-      Math.round((r.life / r.maxLife) * 100) / 100
-    ]);
-
-    const weaponDropsArr = this.weaponDrops.map((d) => [
-      d.id,
-      Math.round(d.x),
-      Math.round(d.y),
-      d.weaponIdx
-    ]);
-
-    const boltsArr = this.lightningBolts.map((l) => [
-      l.x1,
-      l.y1,
-      l.x2,
-      l.y2,
-      Math.round((l.life / l.maxLife) * 100) / 100
+    const minesArr = this.mines.map((m) => [
+      m.id,
+      round2(m.x),
+      round2(m.y),
+      round2(m.z),
+      m.armTimer <= 0 ? 1 : 0,
+      m.colorIndex
     ]);
 
     const ev = this.events;
@@ -1614,26 +1040,16 @@ class GameSimulation {
       t: 's',
       ts: Date.now(),
       ph: this.phase,
-      mp: this.mapIdx,
-      w: this.wave,
-      wb: this.waveBannerTimer > 0 ? 1 : 0,
+      mp: this.mapId,
+      cd: round2(this.countdownTimer),
       tl: Math.max(0, Math.ceil(this.timeRemaining)),
-      tk: this.teamKills,
-      el: this.enemiesToSpawn + (this.bossPending ? 1 : 0) + this.enemies.length,
-      ut: this.phase === 'upgrade' ? Math.max(0, Math.ceil(this.upgradeTimerMs / 1000)) : 0,
-      wf: waitingFor,
-      p: playersArr,
-      e: enemiesArr,
-      b: bulletsArr,
-      eb: enemyBulletsArr,
-      ht: heartsArr,
-      wd: weaponDropsArr,
-      smk: smokeArr,
-      br: burstArr,
-      lb: boltsArr,
+      k: kartsArr,
+      bx: boxesArr,
+      pr: projArr,
+      mn: minesArr,
       ev
     };
   }
 }
 
-module.exports = { GameSimulation, UPGRADE_DEFS };
+module.exports = { GameSimulation };

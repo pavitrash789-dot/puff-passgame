@@ -16,8 +16,11 @@
       this.reconnectStartedAt = 0;
 
       // Input throttling state (max 30Hz, send on change + keep-alive)
-      this.lastSentDx = 0;
-      this.lastSentDy = 0;
+      this.lastSentTh = 0;
+      this.lastSentSt = 0;
+      this.lastSentDr = false;
+      this.lastSentFr = false;
+      this.queuedJump = false;
       this.lastInputSentAt = 0;
       this.inputSeq = 0;
     }
@@ -189,24 +192,41 @@
       }
     }
 
-    sendInput(dx, dy) {
+    sendInput(throttle, steer, drift = false, jump = false, fire = false) {
+      if (jump) this.queuedJump = true;
       const now = performance.now();
-      const changed = Math.abs(dx - this.lastSentDx) > 0.001 || Math.abs(dy - this.lastSentDy) > 0.001;
+      const th = Math.round(throttle * 1000) / 1000;
+      const st = Math.round(steer * 1000) / 1000;
+      const dr = Boolean(drift);
+      const fr = Boolean(fire);
+      const changed =
+        Math.abs(th - this.lastSentTh) > 0.001 ||
+        Math.abs(st - this.lastSentSt) > 0.001 ||
+        dr !== this.lastSentDr ||
+        fr !== this.lastSentFr ||
+        this.queuedJump;
       const elapsed = now - this.lastInputSentAt;
 
-      // Max 30Hz (33.3ms), and only when changed or 1000ms keep-alive
+      // Max 30Hz (33ms), and only when changed or 1000ms keep-alive
       if (elapsed < 33) return null;
       if (!changed && elapsed < 1000) return null;
 
-      this.lastSentDx = dx;
-      this.lastSentDy = dy;
+      const sendJump = this.queuedJump;
+      this.queuedJump = false;
+      this.lastSentTh = th;
+      this.lastSentSt = st;
+      this.lastSentDr = dr;
+      this.lastSentFr = fr;
       this.lastInputSentAt = now;
       this.inputSeq += 1;
 
       this.send({
         type: 'input',
-        dx: Math.round(dx * 1000) / 1000,
-        dy: Math.round(dy * 1000) / 1000,
+        th,
+        st,
+        dr: dr ? 1 : 0,
+        jp: sendJump ? 1 : 0,
+        fr: fr ? 1 : 0,
         seq: this.inputSeq
       });
 

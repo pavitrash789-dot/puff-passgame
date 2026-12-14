@@ -16,9 +16,10 @@ function sanitizeText(str, maxLen) {
 }
 
 class Room {
-  constructor(id, onDelete, gameTimeMinutes = config.DEFAULT_GAME_TIME_MIN, mapId = config.DEFAULT_MAP_ID) {
+  constructor(id, onDelete, gameTimeMinutes = config.DEFAULT_GAME_TIME_MIN, mapId = config.DEFAULT_MAP_ID, options = {}) {
     this.id = id;
     this.onDelete = onDelete;
+    this.isSolo = Boolean(options.isSolo);
     this.gameTimeMinutes = config.ALLOWED_GAME_TIMES_MIN.includes(gameTimeMinutes)
       ? gameTimeMinutes
       : config.DEFAULT_GAME_TIME_MIN;
@@ -63,7 +64,7 @@ class Room {
     return 0;
   }
 
-  addPlayer(ws, rawName) {
+  addPlayer(ws, rawName, kartStyle = null, silent = false) {
     if (this.destroyed) return { error: 'Room not found' };
     if (this.state !== 'lobby') return { error: 'Game already in progress' };
     if (this.players.size >= config.MAX_PLAYERS_PER_ROOM) return { error: 'Room is full' };
@@ -73,6 +74,7 @@ class Room {
     const id = crypto.randomBytes(6).toString('hex');
     const sessionToken = crypto.randomBytes(16).toString('hex');
     const colorIndex = this.getNextAvailableColorIndex();
+    const safeStyle = Number.isInteger(kartStyle) && kartStyle >= 0 && kartStyle < 6 ? kartStyle : colorIndex;
 
     if (!this.hostId) {
       this.hostId = id;
@@ -82,6 +84,7 @@ class Room {
       id,
       name: cleanName,
       colorIndex,
+      kartStyle: safeStyle,
       ready: false,
       ws,
       connected: true,
@@ -93,15 +96,16 @@ class Room {
     this.players.set(id, player);
     this.tokenToPlayerId.set(sessionToken, id);
 
-    this.sendTo(player, {
-      type: 'joined',
-      roomId: this.id,
-      playerId: id,
-      sessionToken,
-      state: this.state
-    });
-
-    this.broadcastLobbyState(`${player.name} joined the room.`);
+    if (!silent) {
+      this.sendTo(player, {
+        type: 'joined',
+        roomId: this.id,
+        playerId: id,
+        sessionToken,
+        state: this.state
+      });
+      this.broadcastLobbyState(`${player.name} joined the room.`);
+    }
     return { player };
   }
 
@@ -282,6 +286,33 @@ class Room {
     });
   }
 
+  startSoloMatch() {
+    if (this.destroyed || !this.isSolo || this.players.size < 1) return;
+    this.touchActivity();
+    this.state = 'playing';
+
+    const roomPlayers = Array.from(this.players.values());
+    this.sim = new GameSimulation(roomPlayers, (newPhase, wave) => {
+      this.onSimPhaseChange(newPhase, wave);
+    }, this.gameTimeMinutes, this.mapId, { fillBots: true, countdown: true });
+
+    const soloPlayer = roomPlayers[0];
+    this.sendTo(soloPlayer, {
+      type: 'game_started',
+      isSolo: true,
+      roomId: null,
+      playerId: soloPlayer.id,
+      colorIndex: soloPlayer.colorIndex,
+      kartStyle: soloPlayer.kartStyle,
+      hostId: this.hostId,
+      bestWave: this.bestWave,
+      gameTimeMinutes: this.gameTimeMinutes,
+      mapId: this.mapId
+    });
+
+    this.startLoops();
+  }
+
   startGame(requesterId) {
     if (this.state !== 'lobby') return;
     if (requesterId !== this.hostId) return;
@@ -296,12 +327,14 @@ class Room {
     this.state = 'playing';
 
     const roomPlayers = Array.from(this.players.values());
+    // Private rooms strictly contain real players only — NO bots at any time
     this.sim = new GameSimulation(roomPlayers, (newPhase, wave) => {
       this.onSimPhaseChange(newPhase, wave);
-    }, this.gameTimeMinutes, this.mapId);
+    }, this.gameTimeMinutes, this.mapId, { fillBots: false, countdown: false });
 
     this.broadcast({
       type: 'game_started',
+      isSolo: false,
       roomId: this.id,
       hostId: this.hostId,
       bestWave: this.bestWave,
@@ -338,19 +371,26 @@ class Room {
           id: sp.id,
           name: sp.name,
           colorIndex: sp.colorIndex,
+          isBot: Boolean(sp.isBot),
           kills: sp.kills,
+          deaths: sp.deaths || 0,
           damageDealt: Math.round(sp.damageDealt),
           revives: sp.revives
         });
       }
     }
+    stats.sort((a, b) => (b.kills - a.kills) || (a.deaths - b.deaths) || (b.damageDealt - a.damageDealt));
+    const winner = stats[0] || null;
     return {
       type: 'gameover',
-      reason: this.sim ? this.sim.endReason : 'wiped',
+      isSolo: this.isSolo,
+      reason: this.sim ? this.sim.endReason : 'time_up',
       wave: this.sim ? this.sim.wave : 1,
       bestWave: this.bestWave,
       teamKills: this.sim ? this.sim.teamKills : 0,
       hostId: this.hostId,
+      winnerName: winner ? winner.name : 'Racer',
+      winnerColorIndex: winner ? winner.colorIndex : 0,
       stats
     };
   }
@@ -363,8 +403,13 @@ class Room {
     this.touchActivity();
     this.stopLoops();
     this.sim = null;
-    this.state = 'lobby';
 
+    if (this.isSolo) {
+      this.startSoloMatch();
+      return;
+    }
+
+    this.state = 'lobby';
     for (const p of this.players.values()) {
       p.ready = false;
     }
@@ -373,16 +418,18 @@ class Room {
     this.broadcastLobbyState('Returned to lobby. Ready up for another run!');
   }
 
-  handleInput(playerId, dx, dy, seq) {
+  handleInput(playerId, inputObj, seq) {
     if (this.state !== 'playing' || !this.sim) return;
     this.touchActivity();
-    this.sim.setPlayerInput(playerId, dx, dy, seq);
+    this.sim.setPlayerInput(playerId, inputObj, seq);
   }
 
   handleAttack(playerId, aimX, aimY) {
     if (this.state !== 'playing' || !this.sim) return;
     this.touchActivity();
-    this.sim.triggerPlayerAttack(playerId, aimX, aimY);
+    if (typeof this.sim.triggerPlayerAttack === 'function') {
+      this.sim.triggerPlayerAttack(playerId, aimX, aimY);
+    }
   }
 
   handlePickUpgrade(playerId, choiceIndex) {

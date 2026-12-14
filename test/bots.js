@@ -164,9 +164,10 @@ async function run() {
           }
           bot.lastSnapAt = now;
 
-          latestWave = msg.w;
+          if (msg.k) {
+            latestKills = msg.k.reduce((acc, x) => acc + (x.sc || 0), 0);
+          }
           latestPhase = msg.ph;
-          latestKills = msg.tk;
         } else if (msg.type === 'game_started') {
           gameStarted = true;
         } else if (msg.type === 'upgrade_offer') {
@@ -212,15 +213,16 @@ async function run() {
 
     console.log(`Game started! Running random movement for ${DURATION_MS / 1000}s...`);
 
-    // Random direction changes every 450ms, input sent at ~20Hz when moving
+    // Random kart steering inputs every 250ms
     const dirTimer = setInterval(() => {
       for (const bot of bots) {
-        const ang = Math.random() * Math.PI * 2;
-        bot.dx = Math.round(Math.cos(ang) * 100) / 100;
-        bot.dy = Math.round(Math.sin(ang) * 100) / 100;
+        const th = Math.random() < 0.15 ? -0.5 : 1;
+        const st = Math.round((Math.random() * 2 - 1) * 100) / 100;
+        const dr = Math.random() < 0.25 ? 1 : 0;
+        const jp = Math.random() < 0.1 ? 1 : 0;
         bot.seq += 1;
         if (bot.ws.readyState === WebSocket.OPEN) {
-          bot.ws.send(JSON.stringify({ type: 'input', dx: bot.dx, dy: bot.dy, seq: bot.seq }));
+          bot.ws.send(JSON.stringify({ type: 'input', th, st, dr, jp, seq: bot.seq }));
         }
       }
     }, 250);

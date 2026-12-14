@@ -273,6 +273,15 @@ module.exports = {
   HEART_DROP_CHANCE: 0.16,
   HEART_LIFETIME: 22,
 
+  // Stash Bag Spawning (3D Kart Arena — Easy-to-Tune Constants)
+  STASH_MAX_BAGS: 8,
+  STASH_SPAWN_MIN_DELAY_S: 3,
+  STASH_SPAWN_MAX_DELAY_S: 5,
+  STASH_START_MIN_GAP: 66,
+  STASH_RESPAWN_MIN_GAP: 26,
+  STASH_PLAYER_CLEARANCE: 18,
+  STASH_AVOID_PREV_SPOT_DIST: 24,
+
   // Wave Spawning & Scaling
   SPAWN_INTERVAL_BASE: 1.15, // seconds at wave 1
   SPAWN_INTERVAL_DECAY: 0.055, // shrinks each wave

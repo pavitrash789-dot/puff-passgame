@@ -45,10 +45,22 @@ function getClientIp(req) {
 function createGameServer() {
   const app = express();
   const clientDir = path.join(__dirname, '..', 'client');
+  const publicDir = path.join(__dirname, '..', 'public');
+  const threeBuildDir = path.join(__dirname, '..', 'node_modules', 'three', 'build');
 
   app.get('/health', (_req, res) => {
     res.status(200).type('text/plain').send('ok');
   });
+
+  app.use('/vendor/three', express.static(threeBuildDir, {
+    maxAge: '1d'
+  }));
+
+  app.use('/public', express.static(publicDir, {
+    setHeaders: (res) => {
+      res.setHeader('Cache-Control', 'no-cache');
+    }
+  }));
 
   app.use(express.static(clientDir, {
     setHeaders: (res) => {
@@ -87,10 +99,19 @@ function createGameServer() {
       ip,
       roomId: null,
       playerId: null,
+      soloRoom: null,
       msgWindowStart: Date.now(),
       msgCount: 0,
       violations: 0
     };
+
+    function clearSoloRoom() {
+      if (conn.soloRoom) {
+        conn.soloRoom.destroy();
+        conn.soloRoom = null;
+        if (!conn.roomId) conn.playerId = null;
+      }
+    }
 
     function recordViolation(reason) {
       conn.violations += 1;
@@ -101,6 +122,7 @@ function createGameServer() {
     }
 
     function leaveCurrentRoom() {
+      clearSoloRoom();
       if (!conn.roomId || !conn.playerId) return;
       const room = rooms.get(conn.roomId);
       if (room) {
@@ -155,6 +177,33 @@ function createGameServer() {
             break;
           }
 
+          case 'play_solo': {
+            leaveCurrentRoom();
+            let gameTimeMin = config.DEFAULT_GAME_TIME_MIN;
+            if (msg.gameTimeMinutes !== undefined) {
+              const parsedTime = Number(msg.gameTimeMinutes);
+              if (config.ALLOWED_GAME_TIMES_MIN.includes(parsedTime)) {
+                gameTimeMin = parsedTime;
+              }
+            }
+            let mapId = config.DEFAULT_MAP_ID;
+            if (typeof msg.mapId === 'string' && config.MAPS.some((m) => m.id === msg.mapId)) {
+              mapId = msg.mapId;
+            }
+            const kartStyle = Number.isInteger(msg.kartStyle) && msg.kartStyle >= 0 && msg.kartStyle < 6 ? msg.kartStyle : 0;
+            const soloRoom = new Room('SOLO', null, gameTimeMin, mapId, { isSolo: true });
+            const res = soloRoom.addPlayer(ws, msg.name, kartStyle, true);
+            if (res.error) {
+              soloRoom.destroy();
+              sendJson(ws, { type: 'join_error', message: res.error });
+              return;
+            }
+            conn.soloRoom = soloRoom;
+            conn.playerId = res.player.id;
+            soloRoom.startSoloMatch();
+            break;
+          }
+
           case 'create_room': {
             leaveCurrentRoom();
             let gameTimeMin = config.DEFAULT_GAME_TIME_MIN;
@@ -168,13 +217,14 @@ function createGameServer() {
             if (typeof msg.mapId === 'string' && config.MAPS.some((m) => m.id === msg.mapId)) {
               mapId = msg.mapId;
             }
+            const kartStyle = Number.isInteger(msg.kartStyle) && msg.kartStyle >= 0 && msg.kartStyle < 6 ? msg.kartStyle : null;
             const roomId = generateUniqueRoomId(rooms);
             const room = new Room(roomId, (deletedId) => {
               rooms.delete(deletedId);
-            }, gameTimeMin, mapId);
+            }, gameTimeMin, mapId, { isSolo: false });
             rooms.set(roomId, room);
 
-            const res = room.addPlayer(ws, msg.name);
+            const res = room.addPlayer(ws, msg.name, kartStyle);
             if (res.error) {
               rooms.delete(roomId);
               room.destroy();
@@ -198,7 +248,8 @@ function createGameServer() {
               sendJson(ws, { type: 'join_error', message: 'Room not found' });
               return;
             }
-            const res = room.addPlayer(ws, msg.name);
+            const kartStyle = Number.isInteger(msg.kartStyle) && msg.kartStyle >= 0 && msg.kartStyle < 6 ? msg.kartStyle : null;
+            const res = room.addPlayer(ws, msg.name, kartStyle);
             if (res.error) {
               sendJson(ws, { type: 'join_error', message: res.error });
               return;
@@ -243,7 +294,7 @@ function createGameServer() {
           }
 
           case 'attack': {
-            if (!conn.roomId || !conn.playerId) return;
+            if (!conn.playerId) return;
             let ax = null;
             let ay = null;
             if (msg.ax !== undefined || msg.ay !== undefined) {
@@ -257,7 +308,7 @@ function createGameServer() {
               ax = msg.ax;
               ay = msg.ay;
             }
-            const room = rooms.get(conn.roomId);
+            const room = conn.soloRoom || (conn.roomId ? rooms.get(conn.roomId) : null);
             if (room) room.handleAttack(conn.playerId, ax, ay);
             break;
           }
@@ -281,17 +332,36 @@ function createGameServer() {
           }
 
           case 'input': {
-            if (!conn.roomId || !conn.playerId) return;
-            if (
-              typeof msg.dx !== 'number' || !Number.isFinite(msg.dx) ||
-              typeof msg.dy !== 'number' || !Number.isFinite(msg.dy) ||
-              typeof msg.seq !== 'number' || !Number.isFinite(msg.seq) || msg.seq < 0
-            ) {
+            if (!conn.playerId) return;
+            if (typeof msg.seq !== 'number' || !Number.isFinite(msg.seq) || msg.seq < 0) {
               recordViolation('Invalid input payload');
               return;
             }
-            const room = rooms.get(conn.roomId);
-            if (room) room.handleInput(conn.playerId, msg.dx, msg.dy, Math.floor(msg.seq));
+            let throttle = 0;
+            let steer = 0;
+            if (typeof msg.th === 'number' && Number.isFinite(msg.th) && typeof msg.st === 'number' && Number.isFinite(msg.st)) {
+              throttle = msg.th;
+              steer = msg.st;
+            } else if (typeof msg.throttle === 'number' && Number.isFinite(msg.throttle) && typeof msg.steer === 'number' && Number.isFinite(msg.steer)) {
+              throttle = msg.throttle;
+              steer = msg.steer;
+            } else if (typeof msg.dx === 'number' && Number.isFinite(msg.dx) && typeof msg.dy === 'number' && Number.isFinite(msg.dy)) {
+              steer = msg.dx;
+              throttle = msg.dy;
+            } else {
+              recordViolation('Invalid input payload');
+              return;
+            }
+            const room = conn.soloRoom || (conn.roomId ? rooms.get(conn.roomId) : null);
+            if (room) {
+              room.handleInput(conn.playerId, {
+                throttle,
+                steer,
+                drift: Boolean(msg.dr || msg.drift),
+                jump: Boolean(msg.jp || msg.jump),
+                fire: Boolean(msg.fr || msg.fire)
+              }, Math.floor(msg.seq));
+            }
             break;
           }
 
@@ -307,8 +377,8 @@ function createGameServer() {
           }
 
           case 'play_again': {
-            if (!conn.roomId || !conn.playerId) return;
-            const room = rooms.get(conn.roomId);
+            if (!conn.playerId) return;
+            const room = conn.soloRoom || (conn.roomId ? rooms.get(conn.roomId) : null);
             if (room) room.playAgain(conn.playerId);
             break;
           }
@@ -327,6 +397,7 @@ function createGameServer() {
       if (c <= 1) ipConnections.delete(conn.ip);
       else ipConnections.set(conn.ip, c - 1);
 
+      clearSoloRoom();
       if (conn.roomId && conn.playerId) {
         const room = rooms.get(conn.roomId);
         if (room) {

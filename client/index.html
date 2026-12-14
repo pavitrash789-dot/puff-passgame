@@ -6,8 +6,8 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>Puff &amp; Pass — Co-op Survival</title>
-  <link rel="stylesheet" href="style.css?v=11" />
+  <title>Puff &amp; Pass — 3D Kart Battle Arena</title>
+  <link rel="stylesheet" href="style.css?v=15" />
 </head>
 <body>
   <div id="app">
@@ -21,103 +21,155 @@
     <div id="conn-banner" class="conn-banner hidden" role="status" aria-live="polite"></div>
 
     <!-- HOME SCREEN -->
-    <main id="screen-home" class="screen active">
-      <div class="panel home-panel">
-        <header class="brand">
-          <div class="brand-emblem" aria-hidden="true">
-            <svg viewBox="0 0 64 64" width="44" height="44" fill="none">
-              <circle cx="32" cy="32" r="29" fill="#59c944" stroke="#0b180d" stroke-width="4"/>
-              <path d="M32 12 C35 22 36 28 32 38 C28 28 29 22 32 12 Z" fill="#e9f9c8" stroke="#0b180d" stroke-width="2.4" stroke-linejoin="round"/>
-              <path d="M32 37 C23 29 18 24 14 21 C20 26 24 33 32 40 Z" fill="#d3f29f" stroke="#0b180d" stroke-width="2.4" stroke-linejoin="round"/>
-              <path d="M32 37 C41 29 46 24 50 21 C44 26 40 33 32 40 Z" fill="#d3f29f" stroke="#0b180d" stroke-width="2.4" stroke-linejoin="round"/>
-              <path d="M32 40 C22 38 17 36 13 37 C19 40 25 43 32 43 Z" fill="#b7e878" stroke="#0b180d" stroke-width="2.2" stroke-linejoin="round"/>
-              <path d="M32 40 C42 38 47 36 51 37 C45 40 39 43 32 43 Z" fill="#b7e878" stroke="#0b180d" stroke-width="2.2" stroke-linejoin="round"/>
-              <path d="M32 41 L32 52" stroke="#0b180d" stroke-width="3" stroke-linecap="round"/>
-            </svg>
-          </div>
-          <h1 class="game-title">PUFF &amp; PASS</h1>
-          <p class="subtitle">1–5 Player Co-op Arena Survival</p>
-        </header>
+    <main id="screen-home" class="screen home-screen active">
+      <div class="home-checker-bg" aria-hidden="true"></div>
 
-        <div class="form-group">
-          <label for="player-name">Player Name</label>
+      <div class="home-stage">
+        <!-- Bouncing 3D Kart & Driver Showcase -->
+        <div class="home-showcase">
+          <canvas id="home-kart-canvas" width="280" height="156" aria-label="Your 3D kart preview"></canvas>
+          <h1 class="game-title home-title">PUFF &amp; PASS</h1>
+        </div>
+
+        <div class="home-controls-box">
           <input
             id="player-name"
+            class="home-name-input"
             type="text"
             maxlength="14"
             autocomplete="nickname"
-            placeholder="Enter name (max 14)"
+            placeholder="Your Name (max 14)"
+            aria-label="Player Name"
           />
-        </div>
 
-        <div class="form-group">
-          <label id="label-gametime">Game Time</label>
-          <div id="home-time-grid" class="time-grid" role="radiogroup" aria-labelledby="label-gametime">
-            <button type="button" class="time-btn" data-minutes="1">1 min</button>
-            <button type="button" class="time-btn" data-minutes="3">3 min</button>
-            <button type="button" class="time-btn active" data-minutes="6">6 min</button>
-            <button type="button" class="time-btn" data-minutes="10">10 min</button>
-            <button type="button" class="time-btn" data-minutes="15">15 min</button>
-            <button type="button" class="time-btn" data-minutes="20">20 min</button>
-          </div>
-        </div>
-
-        <div class="form-group">
-          <label id="label-map">Select Map</label>
-          <div id="home-map-grid" class="map-grid" role="radiogroup" aria-labelledby="label-map">
-            <button type="button" class="map-btn active" data-map="grove">
-              <span class="map-name">Emerald Sunburst</span>
-              <span class="map-tag">4 Speed Pads</span>
+          <!-- Split Yellow-Orange PLAY + Right Selector Arrow -->
+          <div class="play-split" role="group" aria-label="Play solo quick match or customize">
+            <button id="btn-play" class="btn-play-main" type="button">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true">
+                <path d="M7 4.8 C7 3.7 8.2 3.1 9.1 3.7 L20.2 10.9 C21 11.4 21 12.6 20.2 13.1 L9.1 20.3 C8.2 20.9 7 20.3 7 19.2 Z"/>
+              </svg>
+              <span>PLAY</span>
             </button>
-            <button type="button" class="map-btn" data-map="ruins">
-              <span class="map-name">Temple Oasis</span>
-              <span class="map-tag">Heal Springs + Pillars</span>
-            </button>
-            <button type="button" class="map-btn" data-map="maze">
-              <span class="map-name">Mushroom Hedge</span>
-              <span class="map-tag">Warp Portals + Hedges</span>
-            </button>
-            <button type="button" class="map-btn" data-map="swamp">
-              <span class="map-name">Toxic Bayou</span>
-              <span class="map-tag">Acid Pits + Logs</span>
-            </button>
-            <button type="button" class="map-btn" data-map="cyber">
-              <span class="map-name">Neon Reactor</span>
-              <span class="map-tag">Teleporters + Boosts</span>
-            </button>
-            <button type="button" class="map-btn" data-map="volcano">
-              <span class="map-name">Magma Crater</span>
-              <span class="map-tag">Lava Pits + Obsidian</span>
+            <button id="btn-picker-open" class="btn-play-arrow" type="button" title="Choose Map &amp; Kart" aria-label="Choose Map and Kart">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="9 6 15 12 9 18"/>
+              </svg>
             </button>
           </div>
-        </div>
 
-        <div class="action-stack">
-          <button id="btn-create" class="btn btn-primary" type="button">Create Room</button>
+          <div id="home-sel-pill" class="home-sel-pill">Emerald Sunburst &bull; Mint Racer &bull; 6 min</div>
 
-          <div class="divider"><span>or join a party</span></div>
+          <!-- Two Blue Rounded Party Buttons: Create & Join -->
+          <div class="home-party-row">
+            <button id="btn-create" class="btn btn-blue-arcade" type="button">Create</button>
+            <button id="btn-join" class="btn btn-blue-arcade" type="button">Join</button>
+          </div>
 
-          <div class="join-row">
+          <!-- Compact Expandable Room Code Entry for Join -->
+          <div id="home-join-box" class="home-join-box hidden">
             <input
               id="join-room-id"
               type="text"
               maxlength="6"
               autocomplete="off"
               autocapitalize="characters"
-              placeholder="Room ID"
+              placeholder="ENTER ROOM CODE"
               aria-label="Room ID"
             />
-            <button id="btn-join" class="btn btn-secondary" type="button">Join Room</button>
+            <button id="btn-join-go" class="btn btn-blue-arcade btn-sm" type="button">Go</button>
           </div>
+
+          <p id="home-error" class="error-msg" role="alert"></p>
         </div>
 
-        <p id="home-error" class="error-msg" role="alert"></p>
+        <footer class="home-version">v1.0.0</footer>
+      </div>
 
-        <footer class="home-hints">
-          <span>WASD / Arrows / Touch</span>
-          <span>Attack: Space / Click</span>
-          <span>Mute: M</span>
-        </footer>
+      <!-- Map, Kart & Timer Picker Overlay (Opened by Arrow Button) -->
+      <div id="overlay-home-picker" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Choose Map and Kart">
+        <div class="panel picker-panel">
+          <div class="picker-header">
+            <h2>Customize Match</h2>
+            <button id="btn-picker-close" class="btn btn-ghost btn-xs" type="button">Done</button>
+          </div>
+
+          <div class="form-group">
+            <label id="label-kart">Select Kart &amp; Driver</label>
+            <div id="home-kart-grid" class="kart-grid" role="radiogroup" aria-labelledby="label-kart">
+              <button type="button" class="kart-btn active" data-kart="0">
+                <span class="kart-swatch" style="background:#7fe0d0"></span>
+                <span class="kart-name">Mint Racer</span>
+              </button>
+              <button type="button" class="kart-btn" data-kart="1">
+                <span class="kart-swatch" style="background:#ff8a3d"></span>
+                <span class="kart-name">Flame Turbo</span>
+              </button>
+              <button type="button" class="kart-btn" data-kart="2">
+                <span class="kart-swatch" style="background:#b07cff"></span>
+                <span class="kart-name">Violet Rover</span>
+              </button>
+              <button type="button" class="kart-btn" data-kart="3">
+                <span class="kart-swatch" style="background:#ffd166"></span>
+                <span class="kart-name">Solar Buggy</span>
+              </button>
+              <button type="button" class="kart-btn" data-kart="4">
+                <span class="kart-swatch" style="background:#ff3d7f"></span>
+                <span class="kart-name">Berry Drift</span>
+              </button>
+              <button type="button" class="kart-btn" data-kart="5">
+                <span class="kart-swatch" style="background:#3d9cff"></span>
+                <span class="kart-name">Cobalt Jet</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label id="label-map">Select Map</label>
+            <div id="home-map-grid" class="map-grid" role="radiogroup" aria-labelledby="label-map">
+              <button type="button" class="map-btn active" data-map="grove">
+                <span class="map-name">Emerald Sunburst</span>
+                <span class="map-tag">2 Levels &bull; Bridge &bull; Tunnels</span>
+              </button>
+              <button type="button" class="map-btn" data-map="ruins">
+                <span class="map-name">Temple Oasis</span>
+                <span class="map-tag">Heal Springs &bull; Twin Bridges</span>
+              </button>
+              <button type="button" class="map-btn" data-map="maze">
+                <span class="map-name">Mushroom Hedge</span>
+                <span class="map-tag">Warp Portals &bull; Hedge Maze</span>
+              </button>
+              <button type="button" class="map-btn" data-map="swamp">
+                <span class="map-name">Toxic Bayou</span>
+                <span class="map-tag">Acid Pits &bull; Boardwalks</span>
+              </button>
+              <button type="button" class="map-btn" data-map="cyber">
+                <span class="map-name">Neon Reactor</span>
+                <span class="map-tag">Teleporters &bull; Overpasses</span>
+              </button>
+              <button type="button" class="map-btn" data-map="volcano">
+                <span class="map-name">Magma Crater</span>
+                <span class="map-tag">Lava Pits &bull; Caldera Bridge</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label id="label-gametime">Game Time</label>
+            <div id="home-time-grid" class="time-grid" role="radiogroup" aria-labelledby="label-gametime">
+              <button type="button" class="time-btn" data-minutes="1">1 min</button>
+              <button type="button" class="time-btn" data-minutes="3">3 min</button>
+              <button type="button" class="time-btn active" data-minutes="6">6 min</button>
+              <button type="button" class="time-btn" data-minutes="10">10 min</button>
+              <button type="button" class="time-btn" data-minutes="15">15 min</button>
+              <button type="button" class="time-btn" data-minutes="20">20 min</button>
+            </div>
+          </div>
+
+          <div class="gfx-row">
+            <span class="gfx-label">Graphics Quality</span>
+            <button id="btn-low-gfx-home" class="btn btn-ghost btn-xs" type="button">High Quality</button>
+          </div>
+        </div>
       </div>
     </main>
 
@@ -148,6 +200,7 @@
           <div class="players-col">
             <h2>Squad</h2>
             <ul id="lobby-players" class="player-list"></ul>
+            <p class="lobby-bot-hint">Private room — real players only (1–5 players, no bots).</p>
           </div>
 
           <div class="chat-col">
@@ -223,6 +276,7 @@
                 <line x1="17" y1="9" x2="23" y2="15"/>
               </svg>
             </button>
+            <button id="btn-low-gfx" class="btn btn-ghost btn-xs" type="button" title="Toggle Low Graphics Mode">GFX: High</button>
             <button id="btn-fullscreen" class="btn btn-ghost btn-xs btn-icon" type="button" title="Toggle Fullscreen" aria-label="Toggle Fullscreen">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polyline points="15 3 21 3 21 9"/>
@@ -235,22 +289,174 @@
           </div>
         </div>
 
+        <!-- Live Kill Feed -->
+        <div id="kill-feed" class="kill-feed" aria-live="polite"></div>
+
+        <!-- Stash Bag Collection Card (collector only, top-center, clear of road) -->
+        <div id="stash-reveal-card" class="stash-reveal-card hidden" aria-hidden="true">
+          <div id="stash-bag-stage" class="stash-bag-stage">
+            <div class="stash-bag-aura"></div>
+            <svg id="stash-bag-svg" class="stash-bag-svg" viewBox="0 0 180 230" width="128" height="164" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <linearGradient id="stashPouchGrad" x1="25" y1="35" x2="155" y2="215" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92"/>
+                  <stop offset="48%" stop-color="#eefcf0" stop-opacity="0.72"/>
+                  <stop offset="100%" stop-color="#d7f2dc" stop-opacity="0.86"/>
+                </linearGradient>
+                <linearGradient id="stashFlapGrad" x1="90" y1="10" x2="90" y2="52" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#ffffff" stop-opacity="0.96"/>
+                  <stop offset="100%" stop-color="#e3f3e4" stop-opacity="0.92"/>
+                </linearGradient>
+                <clipPath id="stashBodyClip">
+                  <path d="M22 44 L158 44 Q163 62 153 76 Q146 86 150 112 L154 196 Q155 215 135 216 L45 216 Q25 215 26 196 L30 112 Q34 86 27 76 Q17 62 22 44 Z"/>
+                </clipPath>
+              </defs>
+
+              <!-- Soft Drop Shadow -->
+              <ellipse cx="90" cy="221" rx="54" ry="6" fill="#061208" fill-opacity="0.34"/>
+
+              <!-- Clear Tapered Zip Pouch Body -->
+              <path d="M22 44 L158 44 Q163 62 153 76 Q146 86 150 112 L154 196 Q155 215 135 216 L45 216 Q25 215 26 196 L30 112 Q34 86 27 76 Q17 62 22 44 Z"
+                    fill="url(#stashPouchGrad)" stroke="#0b180d" stroke-width="3.4" stroke-linejoin="round"/>
+
+              <!-- Chunky Cartoon Buds, Small Leaves & Orange Hairs (Lower 2/3) -->
+              <g clip-path="url(#stashBodyClip)">
+                <!-- Inner bag glow mouth when unzipped -->
+                <ellipse id="stash-mouth-glow" cx="90" cy="52" rx="56" ry="12" fill="#8ef25a" opacity="0.18"/>
+
+                <!-- Small dark jagged leaves -->
+                <path d="M40 132 L27 116 L46 122 L38 106 L55 118 Z" fill="#1e6122" stroke="#0b180d" stroke-width="2.4" stroke-linejoin="round"/>
+                <path d="M138 128 L153 111 L134 118 L142 102 L125 115 Z" fill="#1e6122" stroke="#0b180d" stroke-width="2.4" stroke-linejoin="round"/>
+                <path d="M35 176 L24 162 L44 166 Z" fill="#226e27" stroke="#0b180d" stroke-width="2.2" stroke-linejoin="round"/>
+                <path d="M144 180 L156 164 L136 168 Z" fill="#226e27" stroke="#0b180d" stroke-width="2.2" stroke-linejoin="round"/>
+                <path d="M62 84 L55 68 L69 77 Z" fill="#247529" stroke="#0b180d" stroke-width="2.2" stroke-linejoin="round"/>
+
+                <!-- Back bottom/left/right buds -->
+                <path d="M34 178 C29 162 40 147 54 150 C60 138 77 139 84 150 C96 151 100 169 92 183 C89 197 74 209 57 207 C40 207 31 193 34 178 Z"
+                      fill="#4eb832" stroke="#0b180d" stroke-width="3" stroke-linejoin="round"/>
+                <path d="M90 181 C87 166 98 153 112 155 C121 143 140 147 144 162 C152 172 148 193 135 202 C122 211 98 209 92 195 Z"
+                      fill="#42a329" stroke="#0b180d" stroke-width="3" stroke-linejoin="round"/>
+
+                <!-- Mid buds -->
+                <path d="M48 134 C44 118 57 104 71 107 C81 95 100 97 108 110 C121 112 126 129 116 144 C112 158 94 165 78 161 C61 161 48 150 48 134 Z"
+                      fill="#72e346" stroke="#0b180d" stroke-width="3" stroke-linejoin="round"/>
+                <path d="M98 114 C96 99 109 87 123 91 C134 83 148 92 147 107 C153 119 144 137 128 140 C112 142 98 131 98 114 Z"
+                      fill="#59c938" stroke="#0b180d" stroke-width="3" stroke-linejoin="round"/>
+
+                <!-- Top hero crown bud -->
+                <path d="M62 96 C60 80 73 70 86 73 C95 66 109 73 109 86 C117 95 113 111 99 116 C83 121 65 112 62 96 Z"
+                      fill="#8ef261" stroke="#0b180d" stroke-width="3" stroke-linejoin="round"/>
+
+                <!-- Front chunky center bud -->
+                <path d="M58 175 C55 159 68 146 84 149 C94 139 114 143 119 158 C128 169 122 189 107 196 C91 205 63 199 58 175 Z"
+                      fill="#82ec54" stroke="#0b180d" stroke-width="3" stroke-linejoin="round"/>
+
+                <!-- Cartoon bud scallop texture C-arcs -->
+                <path d="M74 88 Q82 82 89 89 M86 101 Q95 96 101 103 M63 128 Q72 121 79 129 M90 124 Q99 118 106 126 M74 168 Q85 160 94 169 M97 177 Q107 171 112 180 M47 176 Q55 170 62 178 M117 112 Q126 106 132 114 M115 179 Q124 174 130 183"
+                      stroke="#2a731c" stroke-width="2.4" stroke-linecap="round" fill="none"/>
+
+                <!-- Bright orange pistils / hairs -->
+                <path d="M72 80 Q66 74 71 69 M97 82 Q105 78 103 71 M61 118 Q54 111 60 106 M106 116 Q114 113 113 105 M128 103 Q136 98 134 92 M79 154 Q73 147 78 142 M112 161 Q120 157 119 149 M52 162 Q45 157 49 150 M130 171 Q138 168 136 160 M89 189 Q85 196 91 200"
+                      stroke="#ff8528" stroke-width="2.8" stroke-linecap="round" fill="none"/>
+
+                <!-- Crisp Glossy Bag Sheen Streaks -->
+                <path d="M40 72 L122 192" stroke="#ffffff" stroke-width="7" stroke-linecap="round" stroke-opacity="0.56"/>
+                <path d="M132 76 L64 196" stroke="#ffffff" stroke-width="4.5" stroke-linecap="round" stroke-opacity="0.48"/>
+                <path d="M31 106 L34 192" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" stroke-opacity="0.45"/>
+              </g>
+
+              <!-- Pouch Fold Crease Seam Lines -->
+              <line x1="25" y1="53" x2="155" y2="53" stroke="#b9d9be" stroke-width="1.8"/>
+              <line x1="27" y1="60" x2="153" y2="60" stroke="#ffffff" stroke-width="1.6" stroke-opacity="0.7"/>
+
+              <!-- Animatable Top Folded Flap + Green Zip Strip + Hang Hole -->
+              <g id="stash-svg-flap" class="stash-svg-flap">
+                <path d="M21 15 Q90 12 159 15 L158 44 L22 44 Z"
+                      fill="url(#stashFlapGrad)" stroke="#0b180d" stroke-width="3.2" stroke-linejoin="round"/>
+                <!-- Folded flap top crease -->
+                <line x1="25" y1="22" x2="155" y2="22" stroke="#d5ead6" stroke-width="1.5"/>
+                <!-- Bright Green Zip Strip -->
+                <rect x="24" y="29" width="132" height="9.5" rx="3" fill="#74dc38" stroke="#0b180d" stroke-width="2.4"/>
+                <line x1="29" y1="33.5" x2="151" y2="33.5" stroke="#b4ff85" stroke-width="1.6" stroke-linecap="round"/>
+                <!-- Small Round Hang Hole -->
+                <circle cx="90" cy="20" r="4.6" fill="#0d2311" stroke="#0b180d" stroke-width="2"/>
+              </g>
+            </svg>
+
+            <!-- CSS Green Smoke & Sparkle Burst Layer -->
+            <div id="stash-fx-burst" class="stash-fx-burst" aria-hidden="true"></div>
+
+            <!-- Rising Weapon Icon + Name -->
+            <div id="stash-reveal-weapon" class="stash-reveal-weapon">
+              <div id="stash-reveal-icon" class="stash-reveal-icon"></div>
+              <div id="stash-reveal-name" class="stash-reveal-name">Boom Rocket</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Floating Icon that Shrinks & Flies into Weapon Slot -->
+        <div id="stash-fly-icon" class="stash-fly-icon hidden" aria-hidden="true"></div>
+
+        <!-- 3-2-1-GO Countdown Overlay (Solo Quick Match) -->
+        <div id="countdown-banner" class="countdown-banner hidden" role="status" aria-live="assertive">3</div>
+
+        <!-- 3-Second Respawn Banner -->
+        <div id="respawn-banner" class="respawn-banner hidden" role="status">
+          <div class="respawn-title">KART DESTROYED!</div>
+          <div id="respawn-countdown" class="respawn-countdown">Respawning in 3...</div>
+        </div>
+
+        <!-- Live 3D Arena Minimap -->
+        <canvas id="minimap-canvas" class="minimap-canvas" width="174" height="116" aria-label="Arena minimap"></canvas>
+
+        <!-- Speed & Drift HUD Pill -->
+        <div id="kart-hud-bar" class="kart-hud-bar">
+          <span id="hud-speed" class="hud-speed">0 km/h</span>
+          <span id="hud-boost-tag" class="hud-boost-tag hidden">BOOST!</span>
+          <div class="drift-track" aria-hidden="true">
+            <div id="hud-drift-fill" class="drift-fill"></div>
+          </div>
+        </div>
+
         <!-- Mobile Virtual Joystick -->
         <div id="touch-joystick" class="touch-joystick hidden" aria-hidden="true">
           <div id="joystick-base" class="joystick-base">
-            <span class="joy-label">MOVE</span>
+            <span class="joy-label">DRIVE</span>
             <div id="joystick-knob" class="joystick-knob"></div>
           </div>
         </div>
 
-        <!-- Active Attack Button (Desktop & Mobile) -->
-        <button id="btn-attack" class="attack-btn cooldown" type="button" disabled title="Collect a weapon on the battlefield">
-          <svg class="attack-btn-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
-          </svg>
-          <span id="attack-btn-name" class="attack-btn-name">No Weapon</span>
-          <span id="attack-btn-cd" class="attack-btn-cd">Collect on Field</span>
+        <!-- Mobile Drift Button -->
+        <button id="btn-drift" class="drift-btn hidden" type="button" title="Drift (Shift)">DRIFT</button>
+
+        <!-- Action / Fire Button (Desktop & Mobile) -->
+        <button id="btn-attack" class="attack-btn" type="button" title="Jump / Action (Space)">
+          <span id="attack-btn-svg" class="attack-btn-svg" aria-hidden="true">
+            <svg class="attack-btn-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+            </svg>
+          </span>
+          <span id="attack-btn-name" class="attack-btn-name">Jump</span>
+          <span id="attack-btn-cd" class="attack-btn-cd">Space</span>
         </button>
+
+        <!-- Tab Full Scoreboard Overlay -->
+        <div id="overlay-scoreboard" class="overlay hidden">
+          <div class="panel gameover-panel">
+            <h2 class="gameover-title" style="color: var(--lime); font-size: 1.5rem;">LIVE STANDINGS</h2>
+            <table class="stats-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Racer</th>
+                  <th>Kills</th>
+                  <th>Deaths</th>
+                </tr>
+              </thead>
+              <tbody id="scoreboard-body"></tbody>
+            </table>
+          </div>
+        </div>
 
         <!-- UPGRADE PHASE OVERLAY -->
         <div id="overlay-upgrade" class="overlay hidden">
@@ -264,32 +470,33 @@
           </div>
         </div>
 
-        <!-- GAME OVER OVERLAY -->
+        <!-- GAME OVER / RESULTS OVERLAY -->
         <div id="overlay-gameover" class="overlay hidden">
           <div class="panel gameover-panel">
-            <h2 id="go-title" class="gameover-title">SQUAD WIPED</h2>
+            <h2 id="go-title" class="gameover-title">MATCH RESULTS</h2>
             <div class="gameover-summary">
               <div class="summary-stat">
-                <span class="stat-label">Wave Reached</span>
-                <span id="go-wave" class="stat-value">1</span>
+                <span class="stat-label">Winner</span>
+                <span id="go-wave" class="stat-value">-</span>
               </div>
               <div class="summary-stat">
-                <span class="stat-label">Team Kills</span>
+                <span class="stat-label">Top Kills</span>
                 <span id="go-kills" class="stat-value">0</span>
               </div>
               <div class="summary-stat">
-                <span class="stat-label">Room Best Wave</span>
-                <span id="go-best-wave" class="stat-value">1</span>
+                <span class="stat-label">Total Match KOs</span>
+                <span id="go-best-wave" class="stat-value">0</span>
               </div>
             </div>
 
             <table class="stats-table">
               <thead>
                 <tr>
-                  <th>Player</th>
+                  <th>#</th>
+                  <th>Racer</th>
                   <th>Kills</th>
+                  <th>Deaths</th>
                   <th>Damage</th>
-                  <th>Revives</th>
                 </tr>
               </thead>
               <tbody id="go-stats-body"></tbody>
@@ -305,8 +512,8 @@
     </section>
   </div>
 
-  <script src="net.js?v=11"></script>
-  <script src="render.js?v=11"></script>
-  <script src="game.js?v=11"></script>
+  <script src="kartPhysics.js?v=14"></script>
+  <script src="net.js?v=14"></script>
+  <script type="module" src="game.js?v=14"></script>
 </body>
 </html>
