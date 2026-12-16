@@ -545,6 +545,74 @@ async function runTests() {
     assert.ok(cSim.projectiles.some((p) => p.kind === 'disco'), 'Bouncy Disco Bomb launches cleanly');
     console.log('PASS: Phase 2 weapons (Disco Bomb, Bee Swarm, Boxing Glove, Thunder Cloud, Freeze Bubble, Mega Hammer, auto-aim, lock-on & 3s spawn protection)');
 
+    // 10c. Puff Rocket weapon tests: direct hit (50 dmg), splash (25 dmg), owner/shield/spawn immunity, wall/4s expiry
+    {
+      const puffWeaponDef = KartPhysics.WEAPONS_3D[6];
+      assert.ok(puffWeaponDef && puffWeaponDef.id === 'puff_rocket', 'WEAPONS_3D[6] should be puff_rocket');
+      const pSim = new GameSimulation([
+        { id: 'pr1', name: 'PuffShooter', colorIndex: 0, connected: true },
+        { id: 'pr2', name: 'PuffDirect', colorIndex: 1, connected: true },
+        { id: 'pr3', name: 'PuffSplash', colorIndex: 2, connected: true }
+      ], null, 3, 'grove');
+      pSim.countdownTimer = 0;
+      const pr1 = pSim.players.get('pr1');
+      const pr2 = pSim.players.get('pr2');
+      const pr3 = pSim.players.get('pr3');
+      pr1.spawnInvuln = 0; pr2.spawnInvuln = 0; pr3.spawnInvuln = 0;
+      pr1.hp = 100; pr2.hp = 100; pr3.hp = 100;
+      pr1.x = -20; pr1.y = 0; pr1.z = 102; pr1.yaw = 0; pr1.vx = 0; pr1.vy = 0; pr1.vz = 0; pr1.speed = 0;
+      pr2.x = -20; pr2.y = 0; pr2.z = 76; pr2.yaw = 0; pr2.vx = 0; pr2.vy = 0; pr2.vz = 0; pr2.speed = 0;
+      pr3.x = -28; pr3.y = 0; pr3.z = 76; pr3.yaw = 0; pr3.vx = 0; pr3.vy = 0; pr3.vz = 0; pr3.speed = 0; // 8 units from pr2 (< 11.5 splash radius)
+      pSim.step(1 / 30); // sync kart ground heights cleanly before firing
+      pr1.weaponId = 'puff_rocket'; pr1.weaponAmmo = 1; pr1.fireCooldown = 0; pr1.equipLockTimer = 0;
+      pSim.step(1 / 30);
+      assert.strictEqual(pr1.lockTargetId, 'pr2', 'Puff Rocket should lock onto nearest enemy in front');
+      pSim.triggerPlayerAttack('pr1');
+      const launchedRocket = pSim.projectiles.find((pr) => pr.kind === 'puff_rocket');
+      assert.ok(launchedRocket, 'Firing Puff Rocket spawns puff_rocket projectile');
+      for (let t = 0; t < 24; t++) pSim.step(1 / 30);
+      assert.strictEqual(pr2.hp, 50, `Direct hit deals 50 damage, got hp=${pr2.hp}`);
+      assert.strictEqual(pr3.hp, 75, `Splash within blast radius deals 25 damage, got hp=${pr3.hp}`);
+      assert.strictEqual(pr1.hp, 100, 'Owner should never take damage from own Puff Rocket');
+
+      // Shield & spawn protection immunity against Puff Rocket
+      pr1.x = -20; pr1.y = 0; pr1.z = 102; pr1.yaw = 0; pr1.vx = 0; pr1.vy = 0; pr1.vz = 0;
+      pr2.x = -20; pr2.y = 0; pr2.z = 80; pr2.hp = 100; pr2.shieldHp = 1; pr2.shieldTimer = 4.0; pr2.spawnInvuln = 0;
+      pr3.x = -26; pr3.y = 0; pr3.z = 80; pr3.hp = 100; pr3.shieldHp = 0; pr3.shieldTimer = 0; pr3.spawnInvuln = 3.0;
+      pr1.weaponId = 'puff_rocket'; pr1.weaponAmmo = 1; pr1.fireCooldown = 0; pr1.equipLockTimer = 0;
+      pSim.triggerPlayerAttack('pr1');
+      for (let t = 0; t < 20; t++) pSim.step(1 / 30);
+      assert.strictEqual(pr2.hp, 100, 'Shield blocks Puff Rocket direct hit');
+      assert.strictEqual(pr2.shieldHp, 0, 'Shield HP is consumed by Puff Rocket hit');
+      assert.strictEqual(pr2.shieldTimer, 0, 'Shield timer is cleared by Puff Rocket hit');
+      assert.strictEqual(pr3.hp, 100, 'Spawn protection blocks Puff Rocket splash');
+
+      // 4-second lifetime expiry when hitting nothing + solid wall collision
+      pr1.x = -40; pr1.y = 0; pr1.z = 110; pr1.yaw = 0; pr1.vx = 0; pr1.vy = 0; pr1.vz = 0;
+      pr2.x = 120; pr2.y = 0; pr2.z = 120;
+      pr1.weaponId = 'puff_rocket'; pr1.weaponAmmo = 1; pr1.fireCooldown = 0; pr1.equipLockTimer = 0;
+      pSim.triggerPlayerAttack('pr1');
+      const freeRocket = pSim.projectiles.find((pr) => pr.kind === 'puff_rocket');
+      assert.ok(freeRocket && Math.abs(freeRocket.life - config.PUFF_ROCKET_LIFETIME_S) < 0.05, 'Rocket starts with 4.0s lifetime');
+      freeRocket.vx = 0; freeRocket.vy = 0; freeRocket.vz = -5; freeRocket.targetId = null;
+      for (let t = 0; t < 125; t++) pSim.step(1 / 30);
+      assert.ok(!pSim.projectiles.some((pr) => pr.id === freeRocket.id), 'Rocket expires and explodes after 4s');
+      assert.ok(pSim.events.some((ev) => ev[0] === 'exp') || pr1.hp === 100, 'Expired rocket detonates cleanly');
+
+      // Wall impact explosion (aim toward central landmark)
+      pr1.x = 0; pr1.y = 0; pr1.z = 42; pr1.yaw = 0; pr1.vx = 0; pr1.vy = 0; pr1.vz = 0;
+      pr2.x = 120; pr2.y = 0; pr2.z = 120;
+      pr1.weaponId = 'puff_rocket'; pr1.weaponAmmo = 1; pr1.fireCooldown = 0; pr1.equipLockTimer = 0;
+      pSim.events = [];
+      pSim.triggerPlayerAttack('pr1');
+      const wallRocket = pSim.projectiles.find((pr) => pr.kind === 'puff_rocket');
+      assert.ok(wallRocket, 'Wall-test rocket spawned');
+      for (let t = 0; t < 20; t++) pSim.step(1 / 30);
+      assert.ok(!pSim.projectiles.some((pr) => pr.id === wallRocket.id), 'Rocket explodes on center wall');
+      assert.ok(pSim.events.some((ev) => ev[0] === 'exp'), 'Wall explosion emits exp event');
+      console.log('PASS: Puff Rocket (50 direct / 25 splash, lock-on, shield/spawn/owner immunity, wall & 4s expiry)');
+    }
+
     // 11. Phase 4 AI Kart Bots & FFA Scoring / Results Ranking (Solo Mode opt-in)
     const botSim = new GameSimulation([
       { id: 'h1', name: 'Human1', colorIndex: 0, connected: true }

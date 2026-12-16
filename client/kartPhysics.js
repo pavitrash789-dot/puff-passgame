@@ -18,7 +18,8 @@
     { id: 'glove', name: 'Boxing Glove', tag: 'GLOVE', color: '#ff4757', ammo: 1, cooldown: 0.45 },
     { id: 'cloud', name: 'Thunder Cloud', tag: 'ZAP', color: '#5ce1ff', ammo: 1, cooldown: 0.45 },
     { id: 'freeze', name: 'Freeze Bubble', tag: 'FREEZE', color: '#7ef9ff', ammo: 1, cooldown: 0.45 },
-    { id: 'hammer', name: 'Mega Hammer', tag: 'SMASH', color: '#ff9436', ammo: 1, cooldown: 0.5 }
+    { id: 'hammer', name: 'Mega Hammer', tag: 'SMASH', color: '#ff9436', ammo: 1, cooldown: 0.5 },
+    { id: 'puff_rocket', name: 'Puff Rocket', tag: 'PUFF', color: '#f4e9be', ammo: 1, cooldown: 0.45 }
   ];
 
   const TUNING = {

@@ -463,6 +463,47 @@ function createKartVisual(colorIndex, name, isLocal) {
   addCartoonOutline(torso, 1.14, 1.08, 1.14);
   addCartoonOutline(head, 1.13, 1.13, 1.13);
 
+  // Held "Puff Rocket" cone prop (visible when kart carries Puff Rocket, pops off on fire)
+  const heldPuffCone = new THREE.Group();
+  const puffCreamMat = new THREE.MeshStandardMaterial({ color: '#f6edd1', roughness: 0.55 });
+  const puffEmberMat = new THREE.MeshBasicMaterial({ color: '#ff521b' });
+  const puffWispMat = new THREE.MeshBasicMaterial({ color: '#e6ffe8', transparent: true, opacity: 0.92 });
+  const conePaper = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.11, 2.2, 10), puffCreamMat);
+  const conePaperInk = new THREE.Mesh(conePaper.geometry, outlineMat);
+  conePaperInk.scale.set(1.2, 1.04, 1.2);
+  conePaperInk.userData.skipGeoDispose = true;
+  heldPuffCone.add(conePaper, conePaperInk);
+
+  const seamMat = new THREE.MeshBasicMaterial({ color: '#0b180d' });
+  for (const [sy, rad, rz] of [[0.2, 0.25, 0.28], [-0.48, 0.18, 0.24]]) {
+    const seam = new THREE.Mesh(new THREE.TorusGeometry(rad, 0.025, 5, 12), seamMat);
+    seam.rotation.x = Math.PI / 2;
+    seam.rotation.y = rz;
+    seam.position.y = sy;
+    heldPuffCone.add(seam);
+  }
+  const ember = new THREE.Mesh(new THREE.SphereGeometry(0.31, 8, 6), puffEmberMat);
+  ember.scale.set(1.0, 0.72, 1.0);
+  ember.position.y = 1.08;
+  heldPuffCone.add(ember);
+
+  const puffWispGroup = new THREE.Group();
+  for (const [wx, wy, wz, wr] of [[0, 1.45, 0, 0.26], [0.1, 1.8, 0, 0.22], [-0.04, 2.1, 0, 0.19], [-0.22, 2.28, 0, 0.14]]) {
+    const wp = new THREE.Mesh(new THREE.SphereGeometry(wr, 7, 6), puffWispMat);
+    wp.position.set(wx, wy, wz);
+    const wpInk = new THREE.Mesh(wp.geometry, outlineMat);
+    wpInk.position.copy(wp.position);
+    wpInk.scale.setScalar(1.22);
+    wpInk.userData.skipGeoDispose = true;
+    puffWispGroup.add(wp, wpInk);
+  }
+  heldPuffCone.add(puffWispGroup);
+  heldPuffCone.position.set(1.22, 1.55, -0.05);
+  heldPuffCone.rotation.set(-0.22, 0, -0.18);
+  heldPuffCone.visible = false;
+  heldPuffCone.userData.wisp = puffWispGroup;
+  body.add(heldPuffCone);
+
   // 4 Wheels (front 2 inside steer pivots)
   const wheelGeo = new THREE.CylinderGeometry(0.56, 0.56, 0.44, 12);
   wheelGeo.rotateZ(Math.PI / 2);
@@ -567,6 +608,7 @@ function createKartVisual(colorIndex, name, isLocal) {
     darkMat,
     trimMat,
     steerWheel,
+    heldPuffCone,
     wheelMeshes,
     frontPivots,
     flameCones,
@@ -2607,7 +2649,7 @@ export class KartRenderer3D {
       this.bagPositions = positions;
     }
 
-    // Sync 3D Active Weapons (0: Disco Bomb, 1: Bee Swarm, 2: Boxing Glove, 3: Thunder Cloud, 4: Freeze Bubble)
+    // Sync 3D Active Weapons (0: Disco Bomb, 1: Bee Swarm, 2: Boxing Glove, 3: Thunder Cloud, 4: Freeze Bubble, 5: Puff Rocket)
     const activeProjIds = new Set();
     if (combat && Array.isArray(combat.projectiles)) {
       for (const pr of combat.projectiles) {
@@ -2674,6 +2716,55 @@ export class KartRenderer3D {
             warnRing.rotation.x = -Math.PI / 2;
             warnRing.position.y = -6.4;
             mesh.add(warnRing);
+          } else if (pr.kind === 5) {
+            // Fired "Puff Rocket": metallic body, red nose cone, 4 tail fins, glowing exhaust & flickering flame
+            const rocketSpin = new THREE.Group();
+            const rInkMat = new THREE.MeshBasicMaterial({ color: '#0b180d', side: THREE.BackSide });
+            const metalMat = new THREE.MeshStandardMaterial({ color: '#cfd9e3', roughness: 0.28, metalness: 0.58 });
+            const redMat = new THREE.MeshStandardMaterial({ color: '#ff334b', roughness: 0.35 });
+            const darkNozMat = new THREE.MeshStandardMaterial({ color: '#242c33', roughness: 0.6 });
+
+            const bodyTube = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.54, 2.5, 10), metalMat);
+            bodyTube.rotation.x = Math.PI / 2;
+            const bodyInk = new THREE.Mesh(bodyTube.geometry, rInkMat);
+            bodyInk.rotation.copy(bodyTube.rotation);
+            bodyInk.scale.set(1.16, 1.03, 1.16);
+            bodyInk.userData.skipGeoDispose = true;
+
+            const noseCone = new THREE.Mesh(new THREE.ConeGeometry(0.56, 1.45, 10), redMat);
+            noseCone.rotation.x = -Math.PI / 2;
+            noseCone.position.z = -1.96;
+            const noseInk = new THREE.Mesh(noseCone.geometry, rInkMat);
+            noseInk.rotation.copy(noseCone.rotation);
+            noseInk.position.copy(noseCone.position);
+            noseInk.scale.set(1.16, 1.08, 1.16);
+            noseInk.userData.skipGeoDispose = true;
+
+            const finGeo = new THREE.BoxGeometry(0.14, 0.85, 0.75);
+            for (let f = 0; f < 4; f++) {
+              const fin = new THREE.Mesh(finGeo, redMat);
+              const ang = (f / 4) * Math.PI * 2;
+              fin.position.set(Math.cos(ang) * 0.62, Math.sin(ang) * 0.62, 0.88);
+              fin.rotation.z = ang + Math.PI / 2;
+              rocketSpin.add(fin);
+            }
+
+            const exhaustNoz = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.32, 0.45, 10), darkNozMat);
+            exhaustNoz.rotation.x = Math.PI / 2;
+            exhaustNoz.position.z = 1.42;
+
+            const flameCone = new THREE.Mesh(
+              new THREE.ConeGeometry(0.36, 1.35, 8),
+              new THREE.MeshBasicMaterial({ color: '#ff8a24', transparent: true, opacity: 0.92 })
+            );
+            flameCone.rotation.x = Math.PI / 2;
+            flameCone.position.z = 2.15;
+
+            rocketSpin.add(bodyTube, bodyInk, noseCone, noseInk, exhaustNoz, flameCone);
+            mesh.add(rocketSpin);
+            mesh.userData.rocketSpin = rocketSpin;
+            mesh.userData.flame = flameCone;
+            mesh.userData.smokeAccum = 0;
           } else {
             // Freeze Bubble
             const core = new THREE.Mesh(
@@ -2698,6 +2789,30 @@ export class KartRenderer3D {
           mesh.position.y += Math.sin(nowSec * 14) * 0.25;
         } else if (pr.kind === 3) {
           mesh.rotation.y = nowSec * 1.8;
+        } else if (pr.kind === 5) {
+          mesh.rotation.y = pr.yaw || 0;
+          if (mesh.userData.rocketSpin) mesh.userData.rocketSpin.rotation.z += dt * 11;
+          if (mesh.userData.flame) {
+            mesh.userData.flame.scale.set(1, 0.78 + Math.sin(nowSec * 44) * 0.28, 1);
+          }
+          mesh.userData.smokeAccum = (mesh.userData.smokeAccum || 0) + dt;
+          const smokeStep = this.lowGraphics ? 0.065 : 0.036;
+          if (mesh.userData.smokeAccum >= smokeStep) {
+            mesh.userData.smokeAccum = 0;
+            const bx = pr.x + Math.sin(pr.yaw || 0) * 1.9;
+            const bz = pr.z + Math.cos(pr.yaw || 0) * 1.9;
+            this.spawnParticle(
+              bx + (Math.random() - 0.5) * 0.4,
+              pr.y + (Math.random() - 0.5) * 0.3,
+              bz + (Math.random() - 0.5) * 0.4,
+              (Math.random() - 0.5) * 2.5,
+              1.6 + Math.random() * 1.8,
+              (Math.random() - 0.5) * 2.5,
+              Math.random() < 0.78 ? '#dfe6ec' : '#ffb347',
+              0.92,
+              0.45
+            );
+          }
         } else {
           mesh.rotation.y = pr.yaw || 0;
         }
@@ -2859,6 +2974,17 @@ export class KartRenderer3D {
         fc.visible = boosting;
         if (boosting) {
           fc.scale.set(1, 0.85 + Math.sin(nowSec * 36) * 0.28, 1);
+        }
+      }
+      if (vis.heldPuffCone) {
+        const hasPuff = (k.respawnTimer || 0) <= 0 && k.weaponIdx === 6;
+        vis.heldPuffCone.visible = hasPuff;
+        if (hasPuff) {
+          vis.heldPuffCone.position.y = 1.55 + Math.sin(nowSec * 5.2) * 0.1;
+          if (vis.heldPuffCone.userData.wisp) {
+            vis.heldPuffCone.userData.wisp.position.y = Math.sin(nowSec * 6.5) * 0.08;
+            vis.heldPuffCone.userData.wisp.rotation.z = Math.sin(nowSec * 4.5) * 0.09;
+          }
         }
       }
 

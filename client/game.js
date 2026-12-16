@@ -2,7 +2,7 @@
 // Room/Lobby/Chat UI, Match Timer, WebAudio Engine & Combat SFX, Live FFA Leaderboard,
 // Tab Scoreboard, Results Podium, Prediction + Reconciliation & Interpolation.
 
-import { KartRenderer3D, HomeKartPreview, KART_STYLES } from './render3d.js?v=21';
+import { KartRenderer3D, HomeKartPreview, KART_STYLES } from './render3d.js?v=22';
 
 const FIXED_PRED_DT = 1 / 30;
 const BASE_INTERP_DELAY_MS = 105;
@@ -136,6 +136,11 @@ class SoundFX {
     src.stop(now + duration);
   }
 
+  playProximityWhoosh(vol = 0.08) {
+    if (this.muted) return;
+    this.whoosh(0.18, Math.max(0.015, Math.min(0.18, vol)));
+  }
+
   play(kind) {
     if (this.muted) return;
     switch (kind) {
@@ -171,6 +176,13 @@ class SoundFX {
       case 'rocket':
       case 'disco':
         this.beep(420, 740, 0.14, 'triangle', 0.075);
+        break;
+      case 'puff_rocket':
+        this.beep(260, 560, 0.18, 'sawtooth', 0.075);
+        this.whoosh(0.24, 0.085);
+        break;
+      case 'lock_beep':
+        this.beep(980, 1280, 0.085, 'square', 0.05);
         break;
       case 'mg':
       case 'bees':
@@ -340,6 +352,7 @@ const state = {
   remoteWheelSpin: new Map(), // id -> wheelSpin radians
   localKart: null,
   localWeaponIdx: -1,
+  lastRenderedWeaponIdx: -1,
   localWeaponAmmo: 0,
   localRespawnTimer: 0,
   localKills: 0,
@@ -348,6 +361,8 @@ const state = {
   localFrozen: false,
   localLockTargetId: '',
   localTargetWarn: false,
+  lastLockBeepAtMs: 0,
+  lastRocketWhooshAtMs: 0,
   trapToastUntilMs: 0,
   killFeedItems: [], // [{ text, color, expiresAt }]
 
@@ -610,7 +625,8 @@ const WEAPON_SVG_TEMPLATES = {
   glove: `<svg class="attack-btn-icon" viewBox="0 0 36 36" width="24" height="24" fill="none"><path d="M10 14 C8 9 13 6 19 7 L25 8 C29 9 31 14 29 20 L26 25 H12 L10 19 Z" fill="#ff4757" stroke="#0b180d" stroke-width="2.4" stroke-linejoin="round"/><rect x="12" y="25" width="14" height="6" rx="2" fill="#ffd447" stroke="#0b180d" stroke-width="2.2"/><path d="M14 13 H22" stroke="#ffb8c0" stroke-width="2.2" stroke-linecap="round"/></svg>`,
   cloud: `<svg class="attack-btn-icon" viewBox="0 0 36 36" width="24" height="24" fill="none"><path d="M9 21 C6 21 5 17 8 15 C8 10 13 7 18 9 C22 7 27 10 27 15 C30 16 30 21 26 21 Z" fill="#6b7fa3" stroke="#0b180d" stroke-width="2.3" stroke-linejoin="round"/><polygon points="19 20 14 27 18 27 15 34 24 24 19 24" fill="#ffe066" stroke="#0b180d" stroke-width="1.8" stroke-linejoin="round"/></svg>`,
   freeze: `<svg class="attack-btn-icon" viewBox="0 0 36 36" width="24" height="24" fill="none"><circle cx="18" cy="18" r="11" fill="#7ef9ff" fill-opacity="0.72" stroke="#0b180d" stroke-width="2.4"/><path d="M18 9 V27 M9 18 H27 M12 12 L24 24 M24 12 L12 24" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/><circle cx="14" cy="13" r="2.2" fill="#ffffff" fill-opacity="0.85"/></svg>`,
-  hammer: `<svg class="attack-btn-icon" viewBox="0 0 36 36" width="24" height="24" fill="none"><rect x="7" y="7" width="18" height="11" rx="3" fill="#ff9436" stroke="#0b180d" stroke-width="2.4"/><rect x="19" y="9" width="4" height="7" fill="#ffd447"/><rect x="14" y="18" width="5" height="13" rx="2" fill="#a87d47" stroke="#0b180d" stroke-width="2.2"/></svg>`
+  hammer: `<svg class="attack-btn-icon" viewBox="0 0 36 36" width="24" height="24" fill="none"><rect x="7" y="7" width="18" height="11" rx="3" fill="#ff9436" stroke="#0b180d" stroke-width="2.4"/><rect x="19" y="9" width="4" height="7" fill="#ffd447"/><rect x="14" y="18" width="5" height="13" rx="2" fill="#a87d47" stroke="#0b180d" stroke-width="2.2"/></svg>`,
+  puff_rocket: `<svg class="attack-btn-icon" viewBox="0 0 36 36" width="24" height="24" fill="none"><path d="M19.5 14.5 C16.5 12 18.5 8.5 16 6.2 C13.8 4.2 10.5 5 10.2 7.5 C10 9.6 12.2 10.2 13 8.8" fill="none" stroke="#111510" stroke-width="4.2" stroke-linecap="round"/><path d="M19.5 14.5 C16.5 12 18.5 8.5 16 6.2 C13.8 4.2 10.5 5 10.2 7.5 C10 9.6 12.2 10.2 13 8.8" fill="none" stroke="#dcf9d6" stroke-width="2.4" stroke-linecap="round"/><path d="M18.2 13.8 C15 11.2 14.2 15.2 17.4 17 Z" fill="#dcf9d6" stroke="#111510" stroke-width="1.8" stroke-linejoin="round"/><polygon points="10.2,29.5 13.2,31.2 24.8,17.2 19.2,13.6" fill="#f5ecc8" stroke="#111510" stroke-width="2.4" stroke-linejoin="round"/><path d="M19.4 14.2 C21.2 13.8 23.6 15.2 24.4 16.9 L22.2 18.6 L18.2 16 Z" fill="#ff5a1f" stroke="#111510" stroke-width="1.8" stroke-linejoin="round"/><circle cx="21.4" cy="15.8" r="1.4" fill="#ffd447"/><path d="M12.2 26.8 L15.2 28.4 M15.3 21.6 L19.8 24.2" stroke="#5b543f" stroke-width="1.4" stroke-linecap="round"/><circle cx="17.8" cy="19.2" r="0.85" fill="#111510"/><circle cx="15.1" cy="24.2" r="0.85" fill="#111510"/></svg>`
 };
 
 function spawnStashHudParticles() {
@@ -788,12 +804,22 @@ function updateWeaponButtonUI() {
     els.btnAttack.classList.add('has-weapon');
     els.btnAttack.style.background = w.color;
     if (els.attackBtnSvg) els.attackBtnSvg.innerHTML = WEAPON_SVG_TEMPLATES[w.id] || WEAPON_SVG_TEMPLATES.hop;
+    if (state.localWeaponIdx !== state.lastRenderedWeaponIdx && els.btnAttack) {
+      els.btnAttack.classList.remove('stash-locked-in');
+      void els.btnAttack.offsetWidth;
+      els.btnAttack.classList.add('stash-locked-in');
+    }
+    state.lastRenderedWeaponIdx = state.localWeaponIdx;
   } else {
+    state.lastRenderedWeaponIdx = -1;
     els.attackBtnName.textContent = 'Hop';
     els.attackBtnCd.textContent = isTouch ? 'Grab Bag' : 'Space (Get Bag)';
     els.btnAttack.classList.remove('cooldown', 'has-weapon');
     els.btnAttack.style.background = '';
     if (els.attackBtnSvg) els.attackBtnSvg.innerHTML = WEAPON_SVG_TEMPLATES.hop;
+  }
+  if (state.localRespawnTimer > 0 || revealing) {
+    state.lastRenderedWeaponIdx = -1;
   }
 }
 
@@ -811,6 +837,7 @@ function initKartArena(mapId, gameTimeMin) {
   );
   state.localKart.kartStyle = state.selectedKartStyle;
   state.localWeaponIdx = -1;
+  state.lastRenderedWeaponIdx = -1;
   state.localWeaponAmmo = 0;
   state.localRespawnTimer = 0;
   state.localKills = 0;
@@ -912,6 +939,9 @@ function showGameOver(msg) {
 function resetMatchClientState() {
   sfx.stopEngine();
   state.localKart = null;
+  state.localWeaponIdx = -1;
+  state.lastRenderedWeaponIdx = -1;
+  state.localWeaponAmmo = 0;
   state.countdownTimer = 0;
   state.lastCountdownLabel = '';
   state.goBannerUntilMs = 0;
@@ -940,6 +970,8 @@ function resetMatchClientState() {
   state.localFrozen = false;
   state.localLockTargetId = '';
   state.localTargetWarn = false;
+  state.lastLockBeepAtMs = 0;
+  state.lastRocketWhooshAtMs = 0;
   state.trapToastUntilMs = 0;
   if (els.targetWarning) els.targetWarning.classList.add('hidden');
   if (els.trapToast) els.trapToast.classList.add('hidden');
@@ -1235,13 +1267,29 @@ function handleSnapshot(rawSnap) {
     state.localFrozen = Boolean(srvLocal.fz);
     state.localLockTargetId = srvLocal.lk || '';
 
-    const lockedByRival = snap.k.some((k) => k.i !== state.playerId && k.cn && k.lk === state.playerId);
+    const lockHolder = snap.k.find((k) => k.i !== state.playerId && k.cn && k.lk === state.playerId);
+    const lockedByRival = Boolean(lockHolder);
+    const lockedByRocket = Boolean(lockHolder && lockHolder.wi === 6);
     const cloudNear = Boolean(state.localKart && (snap.pr || []).some((pr) => pr[1] === 3 && Math.hypot(pr[2] - state.localKart.x, pr[4] - state.localKart.z) < 12));
-    state.localTargetWarn = Boolean(state.localRespawnTimer <= 0 && (lockedByRival || cloudNear));
+    const rocketNear = Boolean(state.localKart && (snap.pr || []).some((pr) => {
+      if (pr[1] !== 5 || pr[6] === state.playerId) return false;
+      if (pr[7] && pr[7] === state.playerId) return true;
+      return Math.hypot(pr[2] - state.localKart.x, pr[4] - state.localKart.z) < 22;
+    }));
+    state.localTargetWarn = Boolean(state.localRespawnTimer <= 0 && (lockedByRival || cloudNear || rocketNear));
     if (els.targetWarning) {
       els.targetWarning.classList.toggle('hidden', !state.localTargetWarn);
       if (state.localTargetWarn) {
-        els.targetWarning.textContent = cloudNear ? '⚡ THUNDER CLOUD ABOVE!' : '⚠ TARGET LOCKED ON YOU!';
+        els.targetWarning.textContent = cloudNear
+          ? '⚡ THUNDER CLOUD ABOVE!'
+          : (rocketNear || lockedByRocket ? '🚀 PUFF ROCKET LOCKED ON YOU!' : '⚠ TARGET LOCKED ON YOU!');
+      }
+    }
+    if (state.localTargetWarn && (lockedByRocket || rocketNear)) {
+      const nowLockMs = performance.now();
+      if (nowLockMs - state.lastLockBeepAtMs > 420) {
+        state.lastLockBeepAtMs = nowLockMs;
+        sfx.play('lock_beep');
       }
     }
 
@@ -1745,6 +1793,7 @@ function buildInterpolatedFrame(nowMs, dt) {
       z: baseZ - state.pred.errZ,
       yaw: baseYaw - state.pred.errYaw,
       respawnTimer: state.localRespawnTimer,
+      weaponIdx: state.localWeaponIdx,
       shieldOn: state.localShieldOn,
       spawnInvuln: state.localSpawnInvuln,
       frozen: state.localFrozen
@@ -1814,6 +1863,7 @@ function buildInterpolatedFrame(nowMs, dt) {
       boostTimer: k1.bt,
       grounded: Boolean(k1.gr),
       respawnTimer: k1.rt || 0,
+      weaponIdx: typeof k1.wi === 'number' ? k1.wi : -1,
       shieldOn: Boolean(k1.sh),
       spawnInvuln: Boolean(k1.si),
       frozen: Boolean(k1.fz),
@@ -1942,6 +1992,20 @@ function frame(nowMs) {
     updateStashReveal(nowMs);
     sfx.updateEngine(state.localKart.speed, state.localKart.boostTimer > 0, inPlay && state.localRespawnTimer <= 0);
     const { karts, combat } = buildInterpolatedFrame(nowMs, dt);
+    if (combat && Array.isArray(combat.projectiles) && combat.projectiles.length > 0 && state.localKart) {
+      let nearestRocketDist = Infinity;
+      for (let i = 0; i < combat.projectiles.length; i++) {
+        const pr = combat.projectiles[i];
+        if (pr.kind !== 5) continue;
+        const d = Math.hypot(pr.x - state.localKart.x, pr.y - state.localKart.y, pr.z - state.localKart.z);
+        if (d < nearestRocketDist) nearestRocketDist = d;
+      }
+      if (nearestRocketDist < 48 && nowMs - state.lastRocketWhooshAtMs > 260) {
+        state.lastRocketWhooshAtMs = nowMs;
+        const vol = Math.max(0.025, Math.min(0.16, 0.16 * (1 - nearestRocketDist / 50)));
+        sfx.playProximityWhoosh(vol);
+      }
+    }
     const aliveList = karts.filter((k) => (k.respawnTimer || 0) <= 0);
     renderer.updateEffects(dt, aliveList, nowMs / 1000);
     renderer.render(karts, state.playerId, dt, nowMs / 1000, combat);

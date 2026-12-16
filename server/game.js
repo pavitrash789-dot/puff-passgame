@@ -4,7 +4,7 @@
 const config = require('./config');
 const KartPhysics = require('../client/kartPhysics');
 
-const PROJ_KIND_CODE = { disco: 0, bees: 1, glove: 2, cloud: 3, freeze: 4 };
+const PROJ_KIND_CODE = { disco: 0, bees: 1, glove: 2, cloud: 3, freeze: 4, puff_rocket: 5 };
 
 function clamp(v, min, max) {
   return v < min ? min : v > max ? max : v;
@@ -437,10 +437,17 @@ class GameSimulation {
     k.fireCooldown = wDef.cooldown;
     k.weaponAmmo -= 1;
 
-    const target = this.findAutoAimTarget(k, wDef.id === 'hammer' ? 22 : wDef.id === 'glove' ? 56 : 102);
+    const target = this.findAutoAimTarget(
+      k,
+      wDef.id === 'hammer' ? 22 : wDef.id === 'glove' ? 56 : wDef.id === 'puff_rocket' ? 112 : 102
+    );
     let aimYaw = k.yaw;
     if (target && wDef.id !== 'hammer') {
       aimYaw = Math.atan2(-(target.x - k.x), -(target.z - k.z));
+    }
+    if (wDef.id === 'puff_rocket' && k.isBot) {
+      // Bots aim with a slight random error so they can miss sometimes
+      aimYaw += (Math.random() - 0.5) * 0.28;
     }
     const fx = -Math.sin(aimYaw);
     const fz = -Math.cos(aimYaw);
@@ -555,6 +562,32 @@ class GameSimulation {
           victim.vy = Math.max(victim.vy, 24);
         }
       }
+    } else if (wDef.id === 'puff_rocket') {
+      const botMiss = k.isBot && Math.random() < 0.35;
+      const launchY = k.y + 1.65;
+      let initVy = Math.sin(k.pitch || 0) * 44;
+      if (!botMiss && target) {
+        const horizD = Math.max(8, Math.hypot(target.x - k.x, target.z - k.z));
+        initVy = ((target.y + 1.45 - launchY) / horizD) * 44;
+      }
+      this.projectiles.push({
+        id: this.nextEntityId++,
+        ownerId: k.id,
+        colorIndex: k.colorIndex,
+        kind: 'puff_rocket',
+        x: k.x + fx * 3.4,
+        y: launchY,
+        z: k.z + fz * 3.4,
+        vx: fx * 44,
+        vy: initVy,
+        vz: fz * 44,
+        speed: 44,
+        yaw: aimYaw,
+        life: Number(config.PUFF_ROCKET_LIFETIME_S) || 4.0,
+        bounces: 0,
+        targetId: (!botMiss && target) ? target.id : null
+      });
+      this.events.push(['fire', k.id, 6]);
     }
 
     if (k.weaponAmmo <= 0) {
@@ -654,6 +687,33 @@ class GameSimulation {
 
       this.events.push(['exp', round2(victim.x), round2(victim.y + 1.2), round2(victim.z), 12]);
       this.events.push(['kill', attacker ? attacker.id : '', victim.id, weaponIdx >= 0 ? weaponIdx : -1]);
+    }
+  }
+
+  detonatePuffRocket(x, y, z, attackerId, directVictim = null) {
+    const blastRad = Number(config.PUFF_ROCKET_BLAST_RADIUS) || 11.5;
+    const directDmg = Number(config.PUFF_ROCKET_DIRECT_DMG) || 50;
+    const splashDmg = Number(config.PUFF_ROCKET_SPLASH_DMG) || 25;
+    this.events.push(['exp', round2(x), round2(y), round2(z), blastRad]);
+
+    if (directVictim && directVictim.id !== attackerId && directVictim.connected && directVictim.respawnTimer <= 0) {
+      const dx = directVictim.x - x;
+      const dz = directVictim.z - z;
+      const horiz = Math.hypot(dx, dz) || 1;
+      this.applyDamage(directVictim, directDmg, attackerId, 6, (dx / horiz) * 28, (dz / horiz) * 28);
+    }
+
+    const r2 = blastRad * blastRad;
+    for (const k of this.players.values()) {
+      if (!k.connected || k.respawnTimer > 0 || k.id === attackerId) continue;
+      if (directVictim && k.id === directVictim.id) continue;
+      const dx = k.x - x;
+      const dy = (k.y + 1.0) - y;
+      const dz = k.z - z;
+      if (dx * dx + dy * dy + dz * dz <= r2) {
+        const horiz = Math.hypot(dx, dz) || 1;
+        this.applyDamage(k, splashDmg, attackerId, 6, (dx / horiz) * 18, (dz / horiz) * 18);
+      }
     }
   }
 
@@ -876,7 +936,10 @@ class GameSimulation {
       }
 
       if (k.weaponId && k.weaponAmmo > 0 && k.equipLockTimer <= 0 && k.respawnTimer <= 0) {
-        const lkTgt = this.findAutoAimTarget(k, k.weaponId === 'hammer' ? 22 : k.weaponId === 'glove' ? 56 : 102);
+        const lkTgt = this.findAutoAimTarget(
+          k,
+          k.weaponId === 'hammer' ? 22 : k.weaponId === 'glove' ? 56 : k.weaponId === 'puff_rocket' ? 112 : 102
+        );
         k.lockTargetId = lkTgt ? lkTgt.id : '';
       } else {
         k.lockTargetId = '';
@@ -1036,7 +1099,18 @@ class GameSimulation {
             k.grounded = false;
             this.events.push(['trap', k.id, bx, by, bz, round2(dmg)]);
           } else {
-            const wIdx = Math.floor(Math.random() * KartPhysics.WEAPONS_3D.length);
+            const puffIdx = weaponIndexOf('puff_rocket');
+            const puffRate = Number(config.PUFF_ROCKET_DROP_RATE) || 0.22;
+            let wIdx = 0;
+            if (puffIdx >= 0 && Math.random() < puffRate) {
+              wIdx = puffIdx;
+            } else {
+              const others = [];
+              for (let wi = 0; wi < KartPhysics.WEAPONS_3D.length; wi++) {
+                if (wi !== puffIdx) others.push(wi);
+              }
+              wIdx = others[Math.floor(Math.random() * others.length)] || 0;
+            }
             const wDef = KartPhysics.WEAPONS_3D[wIdx];
             k.weaponId = wDef.id;
             k.weaponAmmo = wDef.ammo;
@@ -1106,6 +1180,31 @@ class GameSimulation {
           p.vz += (tvz - p.vz) * Math.min(1, dt * turnGain);
           p.yaw = Math.atan2(-p.vx, -p.vz);
         }
+      } else if (p.kind === 'puff_rocket') {
+        // Accelerates as it travels and turns gently toward its locked target
+        p.speed = Math.min(92, (p.speed || 44) + 34 * dt);
+        const tgt = p.targetId ? this.players.get(p.targetId) : null;
+        if (tgt && tgt.connected && tgt.respawnTimer <= 0) {
+          const dx = tgt.x - p.x;
+          const dy = (tgt.y + 1.45) - p.y;
+          const dz = tgt.z - p.z;
+          const dist = Math.hypot(dx, dy, dz) || 1;
+          const curHoriz = Math.hypot(p.vx, p.vz) || 1;
+          const desiredVx = (dx / dist) * p.speed;
+          const desiredVy = (dy / dist) * p.speed;
+          const desiredVz = (dz / dist) * p.speed;
+          const turnRate = Math.min(1, dt * 2.1);
+          const nx = (p.vx / curHoriz) * p.speed + (desiredVx - (p.vx / curHoriz) * p.speed) * turnRate;
+          const nz = (p.vz / curHoriz) * p.speed + (desiredVz - (p.vz / curHoriz) * p.speed) * turnRate;
+          p.vx = nx;
+          p.vz = nz;
+          p.vy = (p.vy || 0) + (desiredVy - (p.vy || 0)) * turnRate;
+        } else {
+          const h = Math.hypot(p.vx, p.vz) || 1;
+          p.vx = (p.vx / h) * p.speed;
+          p.vz = (p.vz / h) * p.speed;
+        }
+        p.yaw = Math.atan2(-p.vx, -p.vz);
       } else if (p.kind === 'disco') {
         p.vy -= 42 * dt;
       }
@@ -1187,18 +1286,24 @@ class GameSimulation {
             hitKart.boostTimer = 0;
             this.events.push(['freeze', hitKart.id, round2(hitKart.x), round2(hitKart.y + 1.2), round2(hitKart.z)]);
           }
+        } else if (p.kind === 'puff_rocket') {
+          this.detonatePuffRocket(p.x, p.y, p.z, p.ownerId, hitKart);
         }
         this.projectiles.splice(i, 1);
         continue;
       }
 
-      // Wall / solid / expiry check
-      const hitWall = p.kind !== 'disco' && p.kind !== 'bees' && KartPhysics.isPointSolid3D(this.mapDef, p.x, p.y, p.z, 0.5);
+      // Wall / ramp / ground / solid / expiry check
+      const groundH = p.kind === 'puff_rocket' ? KartPhysics.getSupportY(this.mapDef, p.x, p.y + 0.6, p.z) : -99;
+      const hitGroundOrRamp = p.kind === 'puff_rocket' && p.y <= groundH + 0.35;
+      const hitWall = p.kind !== 'disco' && p.kind !== 'bees' && (hitGroundOrRamp || KartPhysics.isPointSolid3D(this.mapDef, p.x, p.y, p.z, 0.55));
       if (p.life <= 0 || hitWall) {
         if (p.kind === 'disco') {
           this.detonateExplosion(p.x, p.y, p.z, 9.5, 50, p.ownerId, 0);
         } else if (p.kind === 'freeze') {
           this.events.push(['freeze', '', round2(p.x), round2(p.y), round2(p.z)]);
+        } else if (p.kind === 'puff_rocket') {
+          this.detonatePuffRocket(p.x, p.y, p.z, p.ownerId, null);
         }
         this.projectiles.splice(i, 1);
       }
@@ -1308,14 +1413,14 @@ class GameSimulation {
     const sendBoxes = isFull || boxesSig !== this.lastBoxesSig;
     this.lastBoxesSig = boxesSig;
 
-    const projArr = this.projectiles.map((p) => [
-      p.id,
-      PROJ_KIND_CODE[p.kind] || 0,
-      round2(p.x),
-      round2(p.y),
-      round2(p.z),
-      round2(p.yaw)
-    ]);
+    const projArr = this.projectiles.map((p) => {
+      const code = PROJ_KIND_CODE[p.kind] || 0;
+      const base = [p.id, code, round2(p.x), round2(p.y), round2(p.z), round2(p.yaw)];
+      if (p.kind === 'puff_rocket') {
+        base.push(p.ownerId || '', p.targetId || '');
+      }
+      return base;
+    });
     const minesArr = this.mines.map((m) => [
       m.id,
       round2(m.x),

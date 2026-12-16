@@ -287,6 +287,11 @@ module.exports = {
   TRAP_BAG_MIN_HP: 1, // Can bring health down to 1, never kills
   TRAP_BAG_LOW_HP_THRESHOLD: 30, // Under 30 HP deals 0 dmg (funny effect only)
   BOT_TRAP_PICKUP_CHANCE: 0.5, // Bots fall for traps ~50% of the time
+  PUFF_ROCKET_DROP_RATE: 0.22, // Common drop rate in Stash Bag weapon pool
+  PUFF_ROCKET_DIRECT_DMG: 50,
+  PUFF_ROCKET_SPLASH_DMG: 25,
+  PUFF_ROCKET_BLAST_RADIUS: 11.5,
+  PUFF_ROCKET_LIFETIME_S: 4.0,
 
   // Wave Spawning & Scaling
   SPAWN_INTERVAL_BASE: 1.15, // seconds at wave 1
