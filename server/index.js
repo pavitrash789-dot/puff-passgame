@@ -35,19 +35,37 @@ function generateUniqueRoomId(existingRooms) {
   throw new Error('Unable to allocate unique room ID');
 }
 
-function getClientIp(req) {
-  const xff = req.headers['x-forwarded-for'];
-  if (typeof xff === 'string' && xff.length > 0) {
-    return xff.split(',')[0].trim();
+function getClientIp(req, trustProxy = false) {
+  if (trustProxy) {
+    const xff = req.headers['x-forwarded-for'];
+    if (typeof xff === 'string' && xff.length > 0) {
+      const parts = xff.split(',').map((s) => s.trim()).filter(Boolean);
+      if (parts.length > 0) return parts[parts.length - 1];
+    }
   }
   return req.socket.remoteAddress || 'unknown';
 }
 
-function createGameServer() {
+function createGameServer(options = {}) {
+  const trustProxy = options.trustProxy !== undefined
+    ? Boolean(options.trustProxy)
+    : (process.env.TRUST_PROXY === '1' || process.env.RENDER === 'true');
   const app = express();
+  app.disable('x-powered-by');
   const clientDir = path.join(__dirname, '..', 'client');
   const publicDir = path.join(__dirname, '..', 'public');
   const threeBuildDir = path.join(__dirname, '..', 'node_modules', 'three', 'build');
+
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self' ws: wss:; frame-ancestors 'none'"
+    );
+    next();
+  });
 
   // Built-in gzip/brotli compression for text, JS, CSS, HTML & JSON responses
   app.use((req, res, next) => {
@@ -136,7 +154,19 @@ function createGameServer() {
   const server = http.createServer(app);
   const wss = new WebSocket.Server({
     server,
-    maxPayload: config.MAX_MESSAGE_BYTES
+    maxPayload: config.MAX_MESSAGE_BYTES,
+    verifyClient: ({ origin, req }, cb) => {
+      if (!origin) return cb(true);
+      try {
+        const origHost = new URL(origin).host;
+        const reqHost = String(req.headers.host || '');
+        const extraHost = process.env.ALLOWED_ORIGIN ? new URL(process.env.ALLOWED_ORIGIN).host : '';
+        const allowed = origHost === reqHost || (extraHost && origHost === extraHost);
+        return cb(Boolean(allowed), allowed ? 200 : 403, allowed ? 'OK' : 'Forbidden Origin');
+      } catch (_) {
+        return cb(false, 403, 'Forbidden Origin');
+      }
+    }
   });
 
   const rooms = new Map(); // roomId -> Room
@@ -164,7 +194,7 @@ function createGameServer() {
   }
 
   wss.on('connection', (ws, req) => {
-    const ip = getClientIp(req);
+    const ip = getClientIp(req, trustProxy);
     const currentCount = ipConnections.get(ip) || 0;
     if (currentCount >= config.MAX_CONNECTIONS_PER_IP) {
       sendJson(ws, { type: 'error', code: 'TOO_MANY_CONNECTIONS', message: 'Too many connections from this IP' });
@@ -348,6 +378,7 @@ function createGameServer() {
               sendJson(ws, { type: 'reconnect_failed', message: 'Session expired' });
               return;
             }
+            leaveCurrentRoom();
             const rawId = msg.roomId.trim();
             const soloRoom = soloRooms.get(rawId);
             if (soloRoom) {
@@ -458,17 +489,6 @@ function createGameServer() {
                 fire: Boolean(msg.fr || msg.fire)
               }, Math.floor(msg.seq));
             }
-            break;
-          }
-
-          case 'pick_upgrade': {
-            if (!conn.roomId || !conn.playerId) return;
-            if (!Number.isInteger(msg.choiceIndex) || msg.choiceIndex < 0 || msg.choiceIndex > 2) {
-              recordViolation('Invalid upgrade choice');
-              return;
-            }
-            const room = rooms.get(conn.roomId);
-            if (room) room.handlePickUpgrade(conn.playerId, msg.choiceIndex);
             break;
           }
 

@@ -281,6 +281,12 @@ module.exports = {
   STASH_RESPAWN_MIN_GAP: 26,
   STASH_PLAYER_CLEARANCE: 18,
   STASH_AVOID_PREV_SPOT_DIST: 24,
+  TRAP_BAG_CHANCE: 1 / 6, // ~1 fake trap bag for every 5 real ones
+  TRAP_BAG_MIN_GAP: 55, // Never spawn two trap bags next to each other
+  TRAP_BAG_DAMAGE: 25,
+  TRAP_BAG_MIN_HP: 1, // Can bring health down to 1, never kills
+  TRAP_BAG_LOW_HP_THRESHOLD: 30, // Under 30 HP deals 0 dmg (funny effect only)
+  BOT_TRAP_PICKUP_CHANCE: 0.5, // Bots fall for traps ~50% of the time
 
   // Wave Spawning & Scaling
   SPAWN_INTERVAL_BASE: 1.15, // seconds at wave 1

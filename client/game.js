@@ -2,7 +2,7 @@
 // Room/Lobby/Chat UI, Match Timer, WebAudio Engine & Combat SFX, Live FFA Leaderboard,
 // Tab Scoreboard, Results Podium, Prediction + Reconciliation & Interpolation.
 
-import { KartRenderer3D, HomeKartPreview, KART_STYLES } from './render3d.js?v=16';
+import { KartRenderer3D, HomeKartPreview, KART_STYLES } from './render3d.js?v=21';
 
 const FIXED_PRED_DT = 1 / 30;
 const BASE_INTERP_DELAY_MS = 105;
@@ -169,10 +169,25 @@ class SoundFX {
         this.beep(520, 980, 0.14, 'sine', 0.08);
         break;
       case 'rocket':
-        this.beep(420, 180, 0.14, 'sawtooth', 0.065);
+      case 'disco':
+        this.beep(420, 740, 0.14, 'triangle', 0.075);
         break;
       case 'mg':
-        this.beep(580, 260, 0.05, 'square', 0.04);
+      case 'bees':
+        this.beep(580, 760, 0.14, 'sawtooth', 0.055);
+        break;
+      case 'glove':
+        this.beep(260, 90, 0.16, 'square', 0.085);
+        break;
+      case 'cloud':
+      case 'zap':
+        this.beep(980, 220, 0.2, 'sawtooth', 0.09);
+        break;
+      case 'freeze':
+        this.beep(780, 1280, 0.22, 'sine', 0.08);
+        break;
+      case 'hammer':
+        this.beep(160, 50, 0.34, 'square', 0.11);
         break;
       case 'exp':
         this.beep(140, 42, 0.34, 'sawtooth', 0.1);
@@ -182,6 +197,10 @@ class SoundFX {
         break;
       case 'hurt':
         this.beep(160, 75, 0.16, 'sawtooth', 0.09);
+        break;
+      case 'trap':
+        this.beep(460, 120, 0.26, 'sawtooth', 0.1);
+        this.beep(280, 95, 0.32, 'triangle', 0.09);
         break;
       case 'shield':
         this.beep(440, 720, 0.18, 'sine', 0.07);
@@ -249,6 +268,8 @@ const els = {
   hudBoostTag: document.getElementById('hud-boost-tag'),
   hudDriftFill: document.getElementById('hud-drift-fill'),
   killFeed: document.getElementById('kill-feed'),
+  targetWarning: document.getElementById('target-warning'),
+  trapToast: document.getElementById('trap-toast'),
   debugOverlay: document.getElementById('debug-overlay'),
   respawnBanner: document.getElementById('respawn-banner'),
   respawnCountdown: document.getElementById('respawn-countdown'),
@@ -324,6 +345,10 @@ const state = {
   localKills: 0,
   localShieldOn: false,
   localSpawnInvuln: false,
+  localFrozen: false,
+  localLockTargetId: '',
+  localTargetWarn: false,
+  trapToastUntilMs: 0,
   killFeedItems: [], // [{ text, color, expiresAt }]
 
   pred: {
@@ -580,12 +605,12 @@ function renderLobby(msg) {
 
 const WEAPON_SVG_TEMPLATES = {
   hop: `<svg class="attack-btn-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
-  rocket: `<svg class="attack-btn-icon" viewBox="0 0 36 36" width="24" height="24" fill="none"><path d="M18 4 C23 9 25 16 24 23 L12 23 C11 16 13 9 18 4 Z" fill="#ff5c5c" stroke="#0b180d" stroke-width="2.4"/><path d="M12 18 L6 25 L12 24 Z" fill="#ffd447" stroke="#0b180d" stroke-width="2"/><path d="M24 18 L30 25 L24 24 Z" fill="#ffd447" stroke="#0b180d" stroke-width="2"/><circle cx="18" cy="14" r="3" fill="#fff7cc" stroke="#0b180d" stroke-width="2"/><path d="M15 24 L18 33 L21 24 Z" fill="#ff9e3d"/></svg>`,
-  mg: `<svg class="attack-btn-icon" viewBox="0 0 36 36" width="24" height="24" fill="none"><rect x="6" y="13" width="19" height="10" rx="3" fill="#ffd447" stroke="#0b180d" stroke-width="2.4"/><line x1="25" y1="15.5" x2="32" y2="15.5" stroke="#0b180d" stroke-width="3" stroke-linecap="round"/><line x1="25" y1="20.5" x2="32" y2="20.5" stroke="#0b180d" stroke-width="3" stroke-linecap="round"/><circle cx="13" cy="18" r="2.6" fill="#0b180d"/><path d="M10 23 L8 30 L15 30 L16 23 Z" fill="#8f640d" stroke="#0b180d" stroke-width="2"/></svg>`,
-  mine: `<svg class="attack-btn-icon" viewBox="0 0 36 36" width="24" height="24" fill="none"><circle cx="18" cy="19" r="9" fill="#b07cff" stroke="#0b180d" stroke-width="2.4"/><path d="M18 5 L20 10 L16 10 Z M18 33 L20 28 L16 28 Z M4 19 L9 17 L9 21 Z M32 19 L27 17 L27 21 Z M8 9 L12 12 L10 14 Z M28 9 L24 12 L26 14 Z" fill="#ffd447" stroke="#0b180d" stroke-width="1.6"/><circle cx="18" cy="19" r="3" fill="#ff3d7f"/></svg>`,
-  bomb: `<svg class="attack-btn-icon" viewBox="0 0 36 36" width="24" height="24" fill="none"><circle cx="17" cy="21" r="10.5" fill="#6ee447" stroke="#0b180d" stroke-width="2.5"/><path d="M13 12 Q17 21 13 30 M21 12 Q17 21 21 30" stroke="#226e27" stroke-width="2" fill="none"/><path d="M21 12 Q24 6 29 7" stroke="#0b180d" stroke-width="2.4" stroke-linecap="round"/><circle cx="30" cy="7" r="3.2" fill="#ff9e3d" stroke="#0b180d" stroke-width="1.6"/></svg>`,
-  shield: `<svg class="attack-btn-icon" viewBox="0 0 36 36" width="24" height="24" fill="none"><path d="M18 4 L30 9 V18 C30 25.5 24.5 30.5 18 33 C11.5 30.5 6 25.5 6 18 V9 L18 4 Z" fill="#7fe0d0" stroke="#0b180d" stroke-width="2.4" stroke-linejoin="round"/><path d="M18 9 L25 12 V18 C25 22.8 21.8 26.2 18 28 C14.2 26.2 11 22.8 11 18 V12 L18 9 Z" fill="#c9fff4"/></svg>`,
-  boost: `<svg class="attack-btn-icon" viewBox="0 0 36 36" width="24" height="24" fill="none"><path d="M19 4 C25 10 28 15 26 22 C29 19 30 16 29 13 C32 18 31 28 21 32 C12 32 8 24 10 17 C12 12 16 9 19 4 Z" fill="#ff8a3d" stroke="#0b180d" stroke-width="2.4" stroke-linejoin="round"/><path d="M19 14 C22 18 22 24 18 27 C14 24 14 18 19 14 Z" fill="#ffe066"/></svg>`
+  disco: `<svg class="attack-btn-icon" viewBox="0 0 36 36" width="24" height="24" fill="none"><circle cx="18" cy="18" r="11.5" fill="#ff4de3" stroke="#0b180d" stroke-width="2.4"/><ellipse cx="18" cy="18" rx="11.5" ry="4.5" stroke="#ffe066" stroke-width="2"/><line x1="18" y1="6.5" x2="18" y2="29.5" stroke="#fff5fb" stroke-width="1.8"/><circle cx="14" cy="13" r="2.2" fill="#ffffff"/></svg>`,
+  bees: `<svg class="attack-btn-icon" viewBox="0 0 36 36" width="24" height="24" fill="none"><ellipse cx="18" cy="20" rx="9" ry="7" fill="#ffd447" stroke="#0b180d" stroke-width="2.4"/><path d="M14 14 V26 M19 13 V27 M24 15 V25" stroke="#0b180d" stroke-width="2.6"/><ellipse cx="14" cy="11" rx="4.5" ry="3.2" fill="#e8fbff" stroke="#0b180d" stroke-width="2"/><ellipse cx="22" cy="11" rx="4.5" ry="3.2" fill="#e8fbff" stroke="#0b180d" stroke-width="2"/><circle cx="23" cy="19" r="1.5" fill="#0b180d"/></svg>`,
+  glove: `<svg class="attack-btn-icon" viewBox="0 0 36 36" width="24" height="24" fill="none"><path d="M10 14 C8 9 13 6 19 7 L25 8 C29 9 31 14 29 20 L26 25 H12 L10 19 Z" fill="#ff4757" stroke="#0b180d" stroke-width="2.4" stroke-linejoin="round"/><rect x="12" y="25" width="14" height="6" rx="2" fill="#ffd447" stroke="#0b180d" stroke-width="2.2"/><path d="M14 13 H22" stroke="#ffb8c0" stroke-width="2.2" stroke-linecap="round"/></svg>`,
+  cloud: `<svg class="attack-btn-icon" viewBox="0 0 36 36" width="24" height="24" fill="none"><path d="M9 21 C6 21 5 17 8 15 C8 10 13 7 18 9 C22 7 27 10 27 15 C30 16 30 21 26 21 Z" fill="#6b7fa3" stroke="#0b180d" stroke-width="2.3" stroke-linejoin="round"/><polygon points="19 20 14 27 18 27 15 34 24 24 19 24" fill="#ffe066" stroke="#0b180d" stroke-width="1.8" stroke-linejoin="round"/></svg>`,
+  freeze: `<svg class="attack-btn-icon" viewBox="0 0 36 36" width="24" height="24" fill="none"><circle cx="18" cy="18" r="11" fill="#7ef9ff" fill-opacity="0.72" stroke="#0b180d" stroke-width="2.4"/><path d="M18 9 V27 M9 18 H27 M12 12 L24 24 M24 12 L12 24" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/><circle cx="14" cy="13" r="2.2" fill="#ffffff" fill-opacity="0.85"/></svg>`,
+  hammer: `<svg class="attack-btn-icon" viewBox="0 0 36 36" width="24" height="24" fill="none"><rect x="7" y="7" width="18" height="11" rx="3" fill="#ff9436" stroke="#0b180d" stroke-width="2.4"/><rect x="19" y="9" width="4" height="7" fill="#ffd447"/><rect x="14" y="18" width="5" height="13" rx="2" fill="#a87d47" stroke="#0b180d" stroke-width="2.2"/></svg>`
 };
 
 function spawnStashHudParticles() {
@@ -912,6 +937,12 @@ function resetMatchClientState() {
   state.mouseActionHeld = false;
   state.actionEdgeQueued = false;
   state.hopKeyQueued = false;
+  state.localFrozen = false;
+  state.localLockTargetId = '';
+  state.localTargetWarn = false;
+  state.trapToastUntilMs = 0;
+  if (els.targetWarning) els.targetWarning.classList.add('hidden');
+  if (els.trapToast) els.trapToast.classList.add('hidden');
   clearStashReveal();
   renderer.clearKarts();
   els.respawnBanner.classList.add('hidden');
@@ -939,6 +970,7 @@ function applySnapshotToKart(target, s) {
   target.jumpPadCooldown = s.jc;
   target.hopCooldown = s.hc;
   target.grounded = Boolean(s.gr);
+  target.freezeTimer = s.fz ? 1.5 : 0;
 }
 
 function resolveDeltaSnapshot(raw) {
@@ -1074,19 +1106,64 @@ function handleSnapshot(rawSnap) {
         } else {
           renderer.spawnStashPuff(bx, by + 1.6, bz, false);
         }
+      } else if (kind === 'trap') {
+        const [, victimId, tx, ty, tz, dmg] = ev;
+        renderer.spawnTrapGotcha(victimId, tx, ty, tz);
+        if (victimId === state.playerId) {
+          sfx.play('pop');
+          sfx.play('trap');
+          renderer.addShake(0.85);
+          const lines = dmg > 0
+            ? [`It was a trap! (-${dmg} HP)`, `Bamboozled! Fake Stash Bag! (-${dmg} HP)`, `Gotcha! Rigged zip pouch! (-${dmg} HP)`]
+            : ['It was a trap! Lucky escape — 0 damage!', 'It was a trap! Too low or shielded to hurt!'];
+          const line = lines[Math.floor(Math.random() * lines.length)];
+          if (els.trapToast) {
+            els.trapToast.textContent = line;
+            els.trapToast.classList.remove('hidden');
+            state.trapToastUntilMs = performance.now() + 2400;
+          }
+          clearStashReveal();
+          updateWeaponButtonUI();
+        } else if (state.localKart && Math.hypot(state.localKart.x - tx, state.localKart.z - tz) < 62) {
+          sfx.play('pop');
+        }
       } else if (kind === 'bag_drop') {
         const [, bid, bx, by, bz] = ev;
         renderer.triggerBagDrop(bid, bx, by, bz);
         sfx.play('bag_drop');
       } else if (kind === 'fire') {
         const [, pid, wIdx] = ev;
+        renderer.triggerKartSquash(pid, 0.8, 1.18);
         if (pid === state.playerId) {
-          if (wIdx === 0 || wIdx === 3) sfx.play('rocket');
-          else if (wIdx === 1) sfx.play('mg');
-          else if (wIdx === 4) sfx.play('shield');
-          else if (wIdx === 5) sfx.play('boost');
-          else sfx.play('pickup');
+          const w = window.KartPhysics.WEAPONS_3D[wIdx];
+          sfx.play(w ? w.id : 'pickup');
         }
+      } else if (kind === 'zap') {
+        const [, x, y, z] = ev;
+        renderer.spawnZapBolt(x, y, z);
+        if (state.localKart && Math.hypot(state.localKart.x - x, state.localKart.z - z) < 55) {
+          renderer.addShake(0.95);
+          sfx.play('zap');
+        }
+      } else if (kind === 'hammer') {
+        const [, x, y, z, rad] = ev;
+        renderer.spawnHammerSmash(x, y, z, rad || 18.5);
+        if (state.localKart && Math.hypot(state.localKart.x - x, state.localKart.z - z) < 48) {
+          renderer.addShake(1.4);
+          sfx.play('hammer');
+        }
+      } else if (kind === 'glove') {
+        const [, x, y, z] = ev;
+        renderer.spawnGlovePow(x, y, z);
+        if (state.localKart && Math.hypot(state.localKart.x - x, state.localKart.z - z) < 42) {
+          renderer.addShake(0.85);
+          sfx.play('glove');
+        }
+      } else if (kind === 'freeze') {
+        const [, vid, x, y, z] = ev;
+        renderer.spawnFreezePop(x, y, z);
+        renderer.triggerKartSquash(vid, 0.72, 1.15);
+        if (vid === state.playerId) sfx.play('freeze');
       } else if (kind === 'exp') {
         const [, x, y, z, rad] = ev;
         renderer.spawnExplosion(x, y, z, rad || 12);
@@ -1097,11 +1174,17 @@ function handleSnapshot(rawSnap) {
             sfx.play('exp');
           }
         }
-      } else if (kind === 'hurt' && ev[1] === state.playerId) {
-        renderer.addShake(0.95);
-        sfx.play('hurt');
-      } else if (kind === 'hit' && ev[1] === state.playerId) {
-        sfx.play('hit');
+      } else if (kind === 'hurt') {
+        renderer.triggerKartSquash(ev[1], 0.7, 1.22);
+        if (ev[1] === state.playerId) {
+          renderer.addShake(0.95);
+          sfx.play('hurt');
+        }
+      } else if (kind === 'hit') {
+        renderer.triggerKartSquash(ev[1], 1.15, 1.12);
+        if (ev[1] === state.playerId) {
+          sfx.play('hit');
+        }
       } else if (kind === 'shd' && ev[1] === state.playerId) {
         sfx.play('shield');
       } else if (kind === 'resp' && ev[1] === state.playerId) {
@@ -1123,6 +1206,11 @@ function handleSnapshot(rawSnap) {
         const wDef = wIdx >= 0 ? window.KartPhysics.WEAPONS_3D[wIdx] : null;
         const tag = wDef ? wDef.name : 'Ram';
         pushKillFeed(`${killerName} [${tag}] ${victimName}`, wDef ? wDef.color : '#ffd447');
+        const vpos = renderer.lastKartPos.get(victimId) || (victimId === state.playerId ? state.localKart : null);
+        if (vpos) {
+          renderer.spawnConfettiBurst(vpos.x, vpos.y, vpos.z);
+          renderer.spawnComicPopup('BOOM', vpos.x, vpos.y + 1.5, vpos.z, 10.6);
+        }
       }
     }
   }
@@ -1144,6 +1232,18 @@ function handleSnapshot(rawSnap) {
     state.localKills = srvLocal.sc || 0;
     state.localShieldOn = Boolean(srvLocal.sh);
     state.localSpawnInvuln = Boolean(srvLocal.si);
+    state.localFrozen = Boolean(srvLocal.fz);
+    state.localLockTargetId = srvLocal.lk || '';
+
+    const lockedByRival = snap.k.some((k) => k.i !== state.playerId && k.cn && k.lk === state.playerId);
+    const cloudNear = Boolean(state.localKart && (snap.pr || []).some((pr) => pr[1] === 3 && Math.hypot(pr[2] - state.localKart.x, pr[4] - state.localKart.z) < 12));
+    state.localTargetWarn = Boolean(state.localRespawnTimer <= 0 && (lockedByRival || cloudNear));
+    if (els.targetWarning) {
+      els.targetWarning.classList.toggle('hidden', !state.localTargetWarn);
+      if (state.localTargetWarn) {
+        els.targetWarning.textContent = cloudNear ? '⚡ THUNDER CLOUD ABOVE!' : '⚠ TARGET LOCKED ON YOU!';
+      }
+    }
 
     if (state.localRespawnTimer > 0) {
       els.respawnBanner.classList.remove('hidden');
@@ -1646,7 +1746,8 @@ function buildInterpolatedFrame(nowMs, dt) {
       yaw: baseYaw - state.pred.errYaw,
       respawnTimer: state.localRespawnTimer,
       shieldOn: state.localShieldOn,
-      spawnInvuln: state.localSpawnInvuln
+      spawnInvuln: state.localSpawnInvuln,
+      frozen: state.localFrozen
     });
   }
 
@@ -1702,6 +1803,7 @@ function buildInterpolatedFrame(nowMs, dt) {
       x: (k0 ? lerp(k0.x, k1.x, alpha) : k1.x) + (k1.vx || 0) * extrapSec,
       y: (k0 ? lerp(k0.y, k1.y, alpha) : k1.y) + (k1.vy || 0) * extrapSec,
       z: (k0 ? lerp(k0.z, k1.z, alpha) : k1.z) + (k1.vz || 0) * extrapSec,
+      vy: k1.vy || 0,
       yaw: k0 ? lerpAngle(k0.yw, k1.yw, alpha) : k1.yw,
       pitch: k0 ? lerp(k0.pt, k1.pt, alpha) : k1.pt,
       roll: k0 ? lerp(k0.rl, k1.rl, alpha) : k1.rl,
@@ -1714,6 +1816,7 @@ function buildInterpolatedFrame(nowMs, dt) {
       respawnTimer: k1.rt || 0,
       shieldOn: Boolean(k1.sh),
       spawnInvuln: Boolean(k1.si),
+      frozen: Boolean(k1.fz),
       wheelSpin
     });
   }
@@ -1745,7 +1848,9 @@ function buildInterpolatedFrame(nowMs, dt) {
     combat: {
       boxes: s1.data.bx || [],
       projectiles,
-      mines
+      mines,
+      localLockId: state.localLockTargetId,
+      localWarn: state.localTargetWarn
     }
   };
 }
@@ -1827,6 +1932,10 @@ function frame(nowMs) {
     if (state.killFeedItems.length > 0) {
       const hasExpired = state.killFeedItems.some((it) => it.expiresAt <= nowMs);
       if (hasExpired) renderKillFeed();
+    }
+    if (els.trapToast && state.trapToastUntilMs > 0 && nowMs > state.trapToastUntilMs) {
+      state.trapToastUntilMs = 0;
+      els.trapToast.classList.add('hidden');
     }
 
     updateDrivingHUD(state.localKart);

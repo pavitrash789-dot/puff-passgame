@@ -13,12 +13,12 @@
   const GRAVITY = 68;
 
   const WEAPONS_3D = [
-    { id: 'rocket', name: 'Boom Rocket', tag: 'RKT', color: '#ff5c5c', ammo: 1, cooldown: 0.4 },
-    { id: 'mg', name: 'Acorn Gatling', tag: 'MG', color: '#ffd447', ammo: 12, cooldown: 0.11 },
-    { id: 'mine', name: 'Spore Mine', tag: 'MINE', color: '#b07cff', ammo: 2, cooldown: 0.45 },
-    { id: 'bomb', name: 'Melon Bomb', tag: 'BOMB', color: '#6ee447', ammo: 1, cooldown: 0.4 },
-    { id: 'shield', name: 'Leaf Dome', tag: 'SHD', color: '#7fe0d0', ammo: 1, cooldown: 0.3 },
-    { id: 'boost', name: 'Nitro Surge', tag: 'NITRO', color: '#ff8a3d', ammo: 2, cooldown: 0.6 }
+    { id: 'disco', name: 'Disco Bomb', tag: 'DISCO', color: '#ff4de3', ammo: 1, cooldown: 0.45 },
+    { id: 'bees', name: 'Bee Swarm', tag: 'BEES', color: '#ffd447', ammo: 1, cooldown: 0.45 },
+    { id: 'glove', name: 'Boxing Glove', tag: 'GLOVE', color: '#ff4757', ammo: 1, cooldown: 0.45 },
+    { id: 'cloud', name: 'Thunder Cloud', tag: 'ZAP', color: '#5ce1ff', ammo: 1, cooldown: 0.45 },
+    { id: 'freeze', name: 'Freeze Bubble', tag: 'FREEZE', color: '#7ef9ff', ammo: 1, cooldown: 0.45 },
+    { id: 'hammer', name: 'Mega Hammer', tag: 'SMASH', color: '#ff9436', ammo: 1, cooldown: 0.5 }
   ];
 
   const TUNING = {
@@ -48,489 +48,395 @@
     grove: {
       id: 'grove',
       name: 'Emerald Sunburst',
-      halfW: 180,
-      halfD: 120,
-      cornerRadius: 34,
-      deckY: 10,
+      shape: 'oval',
+      halfW: 175,
+      halfD: 128,
+      cornerRadius: 0,
+      deckY: 7.5,
       skyTop: '#26a9e0',
       skyBottom: '#c2f59e',
       fogColor: '#90dc8b',
-      groundA: '#329e40',
+      groundA: '#2f993c',
       groundB: '#44b84e',
+      ringRoadColor: '#3aa845',
       deckColor: '#7be358',
-      wallColor: '#2c6b3d',
+      wallColor: '#255c34',
       sideColor: '#569c65',
       bridgeColor: '#a87d47',
       trimColor: '#ffd447',
       scenery: 'trees',
       solids: [
-        // Rounded Elevated Terraces & Tunnel Underpasses
-        { x0: -148, x1: -68, z0: -64, z1: -16, y0: 0, y1: 10, kind: 'plateau', cornerR: 8 },
-        { x0: -148, x1: -68, z0: 16, z1: 64, y0: 0, y1: 10, kind: 'plateau', cornerR: 8 },
-        { x0: -148, x1: -68, z0: -16, z1: 16, y0: 8.0, y1: 10, kind: 'tunnel_roof', cornerR: 0 },
-        { x0: 68, x1: 148, z0: -64, z1: -16, y0: 0, y1: 10, kind: 'plateau', cornerR: 8 },
-        { x0: 68, x1: 148, z0: 16, z1: 64, y0: 0, y1: 10, kind: 'plateau', cornerR: 8 },
-        { x0: 68, x1: 148, z0: -16, z1: 16, y0: 8.0, y1: 10, kind: 'tunnel_roof', cornerR: 0 },
-        // Seamless Bridge Span (matches y0: 8.0, y1: 10 of tunnel roofs)
-        { x0: -68, x1: 68, z0: -16, z1: 16, y0: 8.0, y1: 10, kind: 'bridge', cornerR: 0 },
-        // R1-R4 Bridge Side Rails (soft rounded caps)
-        { x0: -66, x1: -18, z0: -16, z1: -14.2, y0: 10, y1: 12.0, kind: 'rail', cornerR: 0.9 },
-        { x0: 18, x1: 66, z0: -16, z1: -14.2, y0: 10, y1: 12.0, kind: 'rail', cornerR: 0.9 },
-        { x0: -66, x1: -18, z0: 14.2, z1: 16, y0: 10, y1: 12.0, kind: 'rail', cornerR: 0.9 },
-        { x0: 18, x1: 66, z0: 14.2, z1: 16, y0: 10, y1: 12.0, kind: 'rail', cornerR: 0.9 },
-        // R5-R16 Terrace Edge Rails (trimmed cleanly clear of ramp openings & rounded corners)
-        { x0: -142, x1: -126, z0: -64, z1: -62.2, y0: 10, y1: 12.0, kind: 'rail', cornerR: 0.9 },
-        { x0: -90, x1: -72, z0: -64, z1: -62.2, y0: 10, y1: 12.0, kind: 'rail', cornerR: 0.9 },
-        { x0: -142, x1: -126, z0: 62.2, z1: 64, y0: 10, y1: 12.0, kind: 'rail', cornerR: 0.9 },
-        { x0: -90, x1: -72, z0: 62.2, z1: 64, y0: 10, y1: 12.0, kind: 'rail', cornerR: 0.9 },
-        { x0: -148, x1: -146.2, z0: -56, z1: -20, y0: 10, y1: 12.0, kind: 'rail', cornerR: 0.9 },
-        { x0: -148, x1: -146.2, z0: 20, z1: 56, y0: 10, y1: 12.0, kind: 'rail', cornerR: 0.9 },
-        { x0: 72, x1: 90, z0: -64, z1: -62.2, y0: 10, y1: 12.0, kind: 'rail', cornerR: 0.9 },
-        { x0: 126, x1: 142, z0: -64, z1: -62.2, y0: 10, y1: 12.0, kind: 'rail', cornerR: 0.9 },
-        { x0: 72, x1: 90, z0: 62.2, z1: 64, y0: 10, y1: 12.0, kind: 'rail', cornerR: 0.9 },
-        { x0: 126, x1: 142, z0: 62.2, z1: 64, y0: 10, y1: 12.0, kind: 'rail', cornerR: 0.9 },
-        { x0: 146.2, x1: 148, z0: -56, z1: -20, y0: 10, y1: 12.0, kind: 'rail', cornerR: 0.9 },
-        { x0: 146.2, x1: 148, z0: 20, z1: 56, y0: 10, y1: 12.0, kind: 'rail', cornerR: 0.9 },
-        // P1-P4 Smooth Round Support Columns under Bridge (gliding circular collision)
-        { x0: -37, x1: -29, z0: -16, z1: -10, y0: 0, y1: 8.0, kind: 'pillar', cornerR: 3.0 },
-        { x0: -37, x1: -29, z0: 10, z1: 16, y0: 0, y1: 8.0, kind: 'pillar', cornerR: 3.0 },
-        { x0: 29, x1: 37, z0: -16, z1: -10, y0: 0, y1: 8.0, kind: 'pillar', cornerR: 3.0 },
-        { x0: 29, x1: 37, z0: 10, z1: 16, y0: 0, y1: 8.0, kind: 'pillar', cornerR: 3.0 }
+        // Elevated Circular Central Sunburst Plaza (smooth 360-degree disc, no corners or dead ends)
+        { shape: 'circle', cx: 0, cz: 0, r: 44, y0: 0, y1: 7.5, kind: 'plateau' },
+        // Fun Centre Landmark: Emerald Sunburst Golden Totem (smooth round column on plaza)
+        { shape: 'circle', cx: 0, cz: 0, r: 7.5, y0: 7.5, y1: 21, kind: 'landmark' }
       ],
       ramps: [
-        { x0: -126, x1: -90, z0: -110, z1: -64, dir: 'z+', yStart: 0, yEnd: 10, curve: 'skate' },
-        { x0: -126, x1: -90, z0: 64, z1: 110, dir: 'z-', yStart: 0, yEnd: 10, curve: 'skate' },
-        { x0: 90, x1: 126, z0: -110, z1: -64, dir: 'z+', yStart: 0, yEnd: 10, curve: 'skate' },
-        { x0: 90, x1: 126, z0: 64, z1: 110, dir: 'z-', yStart: 0, yEnd: 10, curve: 'skate' }
+        // Wide smooth skate-park ramps climbing from West & East ring road up onto the Central Plaza
+        { x0: -82, x1: -40, z0: -14, z1: 14, dir: 'x+', yStart: 0, yEnd: 7.5, curve: 'skate' },
+        { x0: 40, x1: 82, z0: -14, z1: 14, dir: 'x-', yStart: 0, yEnd: 7.5, curve: 'skate' }
       ],
       jumpPads: [
-        { x: 0, y: 0, z: -56, r: 6.8, vy: 45, boostForward: 24 },
-        { x: 0, y: 0, z: 56, r: 6.8, vy: 45, boostForward: 24 },
-        { x: -164, y: 0, z: 0, r: 6.8, vy: 46, boostForward: 26 },
-        { x: 164, y: 0, z: 0, r: 6.8, vy: 46, boostForward: 26 }
+        // North & South launch pads clear of the smooth 18-unit plaza hill toe
+        { x: 0, y: 0, z: -71, r: 7.0, vy: 43, boostForward: 24 },
+        { x: 0, y: 0, z: 71, r: 7.0, vy: 43, boostForward: 24 }
       ],
       boostPads: [
-        { x: 0, y: 10, z: 0, r: 6.5 },
-        { x: -108, y: 0, z: 0, r: 6.5 },
-        { x: 108, y: 0, z: 0, r: 6.5 },
-        { x: 0, y: 0, z: -96, r: 6.5 },
-        { x: 0, y: 0, z: 96, r: 6.5 },
-        { x: -108, y: 10, z: -38, r: 6.0 },
-        { x: 108, y: 10, z: 38, r: 6.0 }
+        // Fast Ring Road pads + 2 curved shortcut speed pads
+        { x: 0, y: 0, z: -102, r: 6.8 },
+        { x: 0, y: 0, z: 102, r: 6.8 },
+        { x: -138, y: 0, z: 0, r: 6.8 },
+        { x: 138, y: 0, z: 0, r: 6.8 },
+        { x: -72, y: 0, z: -62, r: 6.2 },
+        { x: 72, y: 0, z: 62, r: 6.2 },
+        { x: -24, y: 7.5, z: 0, r: 6.0 },
+        { x: 24, y: 7.5, z: 0, r: 6.0 }
       ],
       zones: [],
       spawns: [
-        { x: -22, y: 0, z: 76, yaw: 0 },
-        { x: 22, y: 0, z: -76, yaw: Math.PI },
-        { x: -108, y: 10, z: -40, yaw: -Math.PI / 2 },
-        { x: 108, y: 10, z: 40, yaw: Math.PI / 2 },
-        { x: 0, y: 10, z: 0, yaw: 0 }
+        { x: 0, y: 0, z: 92, yaw: 0 },
+        { x: 0, y: 0, z: -92, yaw: Math.PI },
+        { x: -124, y: 0, z: 0, yaw: -Math.PI / 2 },
+        { x: 124, y: 0, z: 0, yaw: Math.PI / 2 },
+        { x: 0, y: 7.5, z: 24, yaw: 0 }
       ],
       mysteryBoxes: [
-        { x: -38, y: 10, z: 0 },
-        { x: 38, y: 10, z: 0 },
-        { x: -124, y: 10, z: -36 },
-        { x: -92, y: 10, z: 36 },
-        { x: 124, y: 10, z: 36 },
-        { x: 92, y: 10, z: -36 },
-        { x: -64, y: 0, z: -46 },
-        { x: 64, y: 0, z: -46 },
-        { x: -64, y: 0, z: 46 },
-        { x: 64, y: 0, z: 46 },
-        { x: 0, y: 0, z: -32 },
-        { x: 0, y: 0, z: 32 }
+        { x: -24, y: 7.5, z: -16 },
+        { x: 24, y: 7.5, z: 16 },
+        { x: 0, y: 7.5, z: -26 },
+        { x: 0, y: 7.5, z: 26 },
+        { x: -104, y: 0, z: -56 },
+        { x: 104, y: 0, z: -56 },
+        { x: -104, y: 0, z: 56 },
+        { x: 104, y: 0, z: 56 },
+        { x: -140, y: 0, z: -32 },
+        { x: 140, y: 0, z: 32 },
+        { x: -58, y: 0, z: 86 },
+        { x: 58, y: 0, z: -86 }
       ]
     },
 
     ruins: {
       id: 'ruins',
       name: 'Temple Oasis',
-      halfW: 180,
-      halfD: 120,
-      deckY: 10,
-      skyTop: '#2494d8',
-      skyBottom: '#f2e2b8',
-      fogColor: '#d9c48c',
-      groundA: '#bfa054',
-      groundB: '#cfb164',
-      deckColor: '#e5d194',
+      shape: 'oval',
+      halfW: 178,
+      halfD: 126,
+      cornerRadius: 0,
+      deckY: 8.0,
+      skyTop: '#1f9de0',
+      skyBottom: '#ffe3a8',
+      fogColor: '#ebd094',
+      groundA: '#c7a659',
+      groundB: '#d6b86e',
+      ringRoadColor: '#d1b062',
+      deckColor: '#f0dc9e',
       wallColor: '#695534',
+      sideColor: '#9e854c',
       trimColor: '#5ce6a0',
       scenery: 'obelisks',
       solids: [
-        // North Temple Terrace (with North-South Temple Vault Tunnel at x=-18..18)
-        { x0: -110, x1: -18, z0: -92, z1: -38, y0: 0, y1: 10, kind: 'plateau' },
-        { x0: 18, x1: 110, z0: -92, z1: -38, y0: 0, y1: 10, kind: 'plateau' },
-        { x0: -18, x1: 18, z0: -92, z1: -38, y0: 8.0, y1: 10, kind: 'tunnel_roof' },
-        // South Temple Terrace (with South Vault Tunnel)
-        { x0: -110, x1: -18, z0: 38, z1: 92, y0: 0, y1: 10, kind: 'plateau' },
-        { x0: 18, x1: 110, z0: 38, z1: 92, y0: 0, y1: 10, kind: 'plateau' },
-        { x0: -18, x1: 18, z0: 38, z1: 92, y0: 8.0, y1: 10, kind: 'tunnel_roof' },
-        // Twin Parallel Bridges connecting North & South Terraces
-        { x0: -76, x1: -44, z0: -38, z1: 38, y0: 8.2, y1: 10, kind: 'bridge' },
-        { x0: 44, x1: 76, z0: -38, z1: 38, y0: 8.2, y1: 10, kind: 'bridge' },
-        // Bridge Pillars
-        { x0: -64, x1: -56, z0: -4, z1: 4, y0: 0, y1: 8.2, kind: 'pillar' },
-        { x0: 56, x1: 64, z0: -4, z1: 4, y0: 0, y1: 8.2, kind: 'pillar' },
-        // Temple Sandstone Pillars on ground flanks
-        { x0: -102, x1: -90, z0: -26, z1: -14, y0: 0, y1: 10, kind: 'block' },
-        { x0: 90, x1: 102, z0: -26, z1: -14, y0: 0, y1: 10, kind: 'block' },
-        { x0: -102, x1: -90, z0: 14, z1: 26, y0: 0, y1: 10, kind: 'block' },
-        { x0: 90, x1: 102, z0: 14, z1: 26, y0: 0, y1: 10, kind: 'block' }
+        // Elevated Circular Sun-Temple Plaza
+        { shape: 'circle', cx: 0, cz: 0, r: 44, y0: 0, y1: 8.0, kind: 'plateau' },
+        // Center Oasis Sun Obelisk Landmark
+        { shape: 'circle', cx: 0, cz: 0, r: 8.0, y0: 8.0, y1: 23, kind: 'landmark' }
       ],
       ramps: [
-        { x0: -152, x1: -110, z0: -78, z1: -50, dir: 'x+', yStart: 0, yEnd: 10 },
-        { x0: 110, x1: 152, z0: -78, z1: -50, dir: 'x-', yStart: 0, yEnd: 10 },
-        { x0: -152, x1: -110, z0: 50, z1: 78, dir: 'x+', yStart: 0, yEnd: 10 },
-        { x0: 110, x1: 152, z0: 50, z1: 78, dir: 'x-', yStart: 0, yEnd: 10 }
+        // Smooth skate-park ramps climbing North & South onto the Sun Plaza
+        { x0: -15, x1: 15, z0: -84, z1: -40, dir: 'z+', yStart: 0, yEnd: 8.0, curve: 'skate' },
+        { x0: -15, x1: 15, z0: 40, z1: 84, dir: 'z-', yStart: 0, yEnd: 8.0, curve: 'skate' }
       ],
       jumpPads: [
-        { x: -24, y: 0, z: 0, r: 6.8, vy: 45, boostForward: 24 },
-        { x: 24, y: 0, z: 0, r: 6.8, vy: 45, boostForward: 24 },
-        { x: -132, y: 0, z: -26, r: 6.8, vy: 46, boostForward: 22 },
-        { x: 132, y: 0, z: 26, r: 6.8, vy: 46, boostForward: 22 }
+        { x: -71, y: 0, z: 0, r: 7.0, vy: 44, boostForward: 24 },
+        { x: 71, y: 0, z: 0, r: 7.0, vy: 44, boostForward: 24 }
       ],
       boostPads: [
-        { x: 0, y: 0, z: -65, r: 6.2 },
-        { x: 0, y: 0, z: 65, r: 6.2 },
-        { x: -60, y: 10, z: 0, r: 6.2 },
-        { x: 60, y: 10, z: 0, r: 6.2 }
+        { x: 0, y: 0, z: -102, r: 6.8 },
+        { x: 0, y: 0, z: 102, r: 6.8 },
+        { x: -140, y: 0, z: 0, r: 6.8 },
+        { x: 140, y: 0, z: 0, r: 6.8 },
+        { x: -24, y: 8.0, z: 0, r: 6.2 },
+        { x: 24, y: 8.0, z: 0, r: 6.2 }
       ],
       zones: [
-        { type: 'heal', x: -132, y: 0, z: 0, r: 14 },
-        { type: 'heal', x: 132, y: 0, z: 0, r: 14 }
+        { type: 'heal', x: -116, y: 0, z: 0, r: 14 },
+        { type: 'heal', x: 116, y: 0, z: 0, r: 14 }
       ],
       spawns: [
-        { x: 0, y: 0, z: 18, yaw: 0 },
-        { x: 0, y: 0, z: -18, yaw: Math.PI },
-        { x: -84, y: 10, z: -64, yaw: -Math.PI / 2 },
-        { x: 84, y: 10, z: 64, yaw: Math.PI / 2 },
-        { x: -154, y: 0, z: 0, yaw: -Math.PI / 2 }
+        { x: 0, y: 0, z: 94, yaw: 0 },
+        { x: 0, y: 0, z: -94, yaw: Math.PI },
+        { x: -124, y: 0, z: 36, yaw: -Math.PI / 2 },
+        { x: 124, y: 0, z: -36, yaw: Math.PI / 2 },
+        { x: 0, y: 8.0, z: 24, yaw: 0 }
       ],
       mysteryBoxes: [
-        { x: -60, y: 10, z: -20 },
-        { x: 60, y: 10, z: 20 },
-        { x: 0, y: 10, z: -64 },
-        { x: 0, y: 10, z: 64 },
-        { x: -94, y: 10, z: 64 },
-        { x: 94, y: 10, z: -64 },
-        { x: 0, y: 0, z: 0 },
-        { x: -80, y: 0, z: 0 },
-        { x: 80, y: 0, z: 0 },
-        { x: -156, y: 0, z: -96 },
-        { x: 156, y: 0, z: 96 },
-        { x: 0, y: 0, z: -104 }
+        { x: -24, y: 8.0, z: -16 },
+        { x: 24, y: 8.0, z: 16 },
+        { x: -102, y: 0, z: -56 },
+        { x: 102, y: 0, z: -56 },
+        { x: -102, y: 0, z: 56 },
+        { x: 102, y: 0, z: 56 },
+        { x: -140, y: 0, z: 32 },
+        { x: 140, y: 0, z: -32 }
       ]
     },
 
     maze: {
       id: 'maze',
       name: 'Mushroom Hedge',
-      halfW: 180,
-      halfD: 120,
-      deckY: 10,
+      shape: 'oval',
+      halfW: 175,
+      halfD: 128,
+      cornerRadius: 0,
+      deckY: 8.0,
       skyTop: '#2cb3e8',
-      skyBottom: '#c9f7a8',
-      fogColor: '#98e2a3',
-      groundA: '#1d5d25',
-      groundB: '#267330',
-      deckColor: '#7be35c',
-      wallColor: '#123617',
+      skyBottom: '#d4ffba',
+      fogColor: '#9ce6a6',
+      groundA: '#206329',
+      groundB: '#2b7d36',
+      ringRoadColor: '#25702f',
+      deckColor: '#85eb63',
+      wallColor: '#133b19',
+      sideColor: '#368742',
       trimColor: '#ff4d79',
       scenery: 'mushrooms',
       solids: [
-        // Central Mushroom Mesa (East-West Hedge Tunnel z=-16..16)
-        { x0: -60, x1: 60, z0: -48, z1: -16, y0: 0, y1: 10, kind: 'plateau' },
-        { x0: -60, x1: 60, z0: 16, z1: 48, y0: 0, y1: 10, kind: 'plateau' },
-        { x0: -60, x1: 60, z0: -16, z1: 16, y0: 8.0, y1: 10, kind: 'tunnel_roof' },
-        // North & South Hedge Bridges
-        { x0: -18, x1: 18, z0: -78, z1: -48, y0: 8.2, y1: 10, kind: 'bridge' },
-        { x0: -18, x1: 18, z0: 48, z1: 78, y0: 8.2, y1: 10, kind: 'bridge' },
-        // Hedge Maze Corridor Walls on Ground Level
-        { x0: -124, x1: -108, z0: -74, z1: -22, y0: 0, y1: 8.5, kind: 'block' },
-        { x0: -124, x1: -108, z0: 22, z1: 74, y0: 0, y1: 8.5, kind: 'block' },
-        { x0: 108, x1: 124, z0: -74, z1: -22, y0: 0, y1: 8.5, kind: 'block' },
-        { x0: 108, x1: 124, z0: 22, z1: 74, y0: 0, y1: 8.5, kind: 'block' },
-        { x0: -92, x1: -48, z0: -88, z1: -74, y0: 0, y1: 8.5, kind: 'block' },
-        { x0: 48, x1: 92, z0: -88, z1: -74, y0: 0, y1: 8.5, kind: 'block' },
-        { x0: -92, x1: -48, z0: 74, z1: 88, y0: 0, y1: 8.5, kind: 'block' },
-        { x0: 48, x1: 92, z0: 74, z1: 88, y0: 0, y1: 8.5, kind: 'block' }
+        // Circular Central Mushroom Fairy Ring Plateau
+        { shape: 'circle', cx: 0, cz: 0, r: 44, y0: 0, y1: 8.0, kind: 'plateau' },
+        // Giant Toadstool Spire Center Landmark
+        { shape: 'circle', cx: 0, cz: 0, r: 8.0, y0: 8.0, y1: 23, kind: 'landmark' }
       ],
       ramps: [
-        { x0: -18, x1: 18, z0: -112, z1: -78, dir: 'z+', yStart: 0, yEnd: 10 },
-        { x0: -18, x1: 18, z0: 78, z1: 112, dir: 'z-', yStart: 0, yEnd: 10 },
-        { x0: -102, x1: -60, z0: -44, z1: -20, dir: 'x+', yStart: 0, yEnd: 10 },
-        { x0: 60, x1: 102, z0: 20, z1: 44, dir: 'x-', yStart: 0, yEnd: 10 }
+        // Wide smooth skate-park ramps climbing from West & East onto the Fairy Plaza
+        { x0: -84, x1: -40, z0: -15, z1: 15, dir: 'x+', yStart: 0, yEnd: 8.0, curve: 'skate' },
+        { x0: 40, x1: 84, z0: -15, z1: 15, dir: 'x-', yStart: 0, yEnd: 8.0, curve: 'skate' }
       ],
       jumpPads: [
-        { x: -84, y: 0, z: 0, r: 6.8, vy: 45, boostForward: 22 },
-        { x: 84, y: 0, z: 0, r: 6.8, vy: 45, boostForward: 22 },
-        { x: -152, y: 0, z: -88, r: 6.8, vy: 45, boostForward: 20 },
-        { x: 152, y: 0, z: 88, r: 6.8, vy: 45, boostForward: 20 }
+        { x: 0, y: 0, z: -71, r: 7.0, vy: 44, boostForward: 24 },
+        { x: 0, y: 0, z: 71, r: 7.0, vy: 44, boostForward: 24 }
       ],
       boostPads: [
-        { x: 0, y: 0, z: 0, r: 6.2 },
-        { x: -38, y: 10, z: -32, r: 6.0 },
-        { x: 38, y: 10, z: 32, r: 6.0 },
-        { x: 0, y: 0, z: -64, r: 6.0 },
-        { x: 0, y: 0, z: 64, r: 6.0 }
+        { x: 0, y: 0, z: -102, r: 6.8 },
+        { x: 0, y: 0, z: 102, r: 6.8 },
+        { x: 0, y: 8.0, z: -24, r: 6.0 },
+        { x: 0, y: 8.0, z: 24, r: 6.0 },
+        { x: -72, y: 0, z: -62, r: 6.2 },
+        { x: 72, y: 0, z: 62, r: 6.2 }
       ],
       zones: [
-        { type: 'portal', x: -156, y: 0, z: 0, r: 9.5, tx: 146, ty: 0, tz: 0 },
-        { type: 'portal', x: 156, y: 0, z: 0, r: 9.5, tx: -146, ty: 0, tz: 0 },
-        { type: 'portal', x: 0, y: 10, z: -34, r: 8.5, tx: 0, ty: 10, tz: 34 },
-        { type: 'portal', x: 0, y: 10, z: 34, r: 8.5, tx: 0, ty: 10, tz: -34 }
+        { type: 'portal', x: -146, y: 0, z: 0, r: 9.5, tx: 132, ty: 0, tz: 0 },
+        { type: 'portal', x: 146, y: 0, z: 0, r: 9.5, tx: -132, ty: 0, tz: 0 }
       ],
       spawns: [
-        { x: -142, y: 0, z: 42, yaw: 0 },
-        { x: 142, y: 0, z: -42, yaw: Math.PI },
-        { x: -42, y: 10, z: 0, yaw: -Math.PI / 2 },
-        { x: 42, y: 10, z: 0, yaw: Math.PI / 2 },
-        { x: -44, y: 0, z: -98, yaw: 0 }
+        { x: 0, y: 0, z: 92, yaw: 0 },
+        { x: 0, y: 0, z: -92, yaw: Math.PI },
+        { x: -116, y: 0, z: 42, yaw: -Math.PI / 2 },
+        { x: 116, y: 0, z: -42, yaw: Math.PI / 2 },
+        { x: 24, y: 8.0, z: 0, yaw: Math.PI / 2 }
       ],
       mysteryBoxes: [
-        { x: -36, y: 10, z: 32 },
-        { x: 36, y: 10, z: -32 },
-        { x: 0, y: 10, z: -62 },
-        { x: 0, y: 10, z: 62 },
-        { x: -36, y: 0, z: 0 },
-        { x: 36, y: 0, z: 0 },
-        { x: -86, y: 0, z: -56 },
-        { x: 86, y: 0, z: 56 },
-        { x: -86, y: 0, z: 56 },
-        { x: 86, y: 0, z: -56 },
-        { x: -148, y: 0, z: -46 },
-        { x: 148, y: 0, z: 46 }
+        { x: -24, y: 8.0, z: -16 },
+        { x: 24, y: 8.0, z: 16 },
+        { x: -104, y: 0, z: -56 },
+        { x: 104, y: 0, z: -56 },
+        { x: -104, y: 0, z: 56 },
+        { x: 104, y: 0, z: 56 },
+        { x: -58, y: 0, z: 88 },
+        { x: 58, y: 0, z: -88 }
       ]
     },
 
     swamp: {
       id: 'swamp',
       name: 'Toxic Bayou',
-      halfW: 180,
-      halfD: 120,
-      deckY: 10,
-      skyTop: '#24756f',
-      skyBottom: '#a6e690',
-      fogColor: '#69b073',
-      groundA: '#1b4728',
-      groundB: '#235933',
-      deckColor: '#8c613b',
+      shape: 'oval',
+      halfW: 176,
+      halfD: 126,
+      cornerRadius: 0,
+      deckY: 7.5,
+      skyTop: '#1e6e75',
+      skyBottom: '#b2ed93',
+      fogColor: '#6db577',
+      groundA: '#1c4f2e',
+      groundB: '#25633a',
+      ringRoadColor: '#215934',
+      deckColor: '#966a42',
       wallColor: '#2a2117',
-      trimColor: '#b2f74a',
+      sideColor: '#5e432b',
+      trimColor: '#b8ff47',
       scenery: 'cypress',
       solids: [
-        // Timber Bayou Docks with Log Tunnels underneath
-        { x0: -144, x1: -72, z0: -56, z1: -16, y0: 0, y1: 10, kind: 'plateau' },
-        { x0: -144, x1: -72, z0: 16, z1: 56, y0: 0, y1: 10, kind: 'plateau' },
-        { x0: -144, x1: -72, z0: -16, z1: 16, y0: 8.0, y1: 10, kind: 'tunnel_roof' },
-        { x0: 72, x1: 144, z0: -56, z1: -16, y0: 0, y1: 10, kind: 'plateau' },
-        { x0: 72, x1: 144, z0: 16, z1: 56, y0: 0, y1: 10, kind: 'plateau' },
-        { x0: 72, x1: 144, z0: -16, z1: 16, y0: 8.0, y1: 10, kind: 'tunnel_roof' },
-        // Central Timber Boardwalk Bridge
-        { x0: -72, x1: 72, z0: -16, z1: 16, y0: 8.2, y1: 10, kind: 'bridge' },
-        // Bridge Pilings & Fallen Logs
-        { x0: -32, x1: -24, z0: -16, z1: -10, y0: 0, y1: 8.2, kind: 'pillar' },
-        { x0: 24, x1: 32, z0: 10, z1: 16, y0: 0, y1: 8.2, kind: 'pillar' },
-        { x0: -16, x1: 16, z0: -98, z1: -88, y0: 0, y1: 5.5, kind: 'block' },
-        { x0: -16, x1: 16, z0: 88, z1: 98, y0: 0, y1: 5.5, kind: 'block' }
+        // Central Bayou Timber Raft Deck
+        { shape: 'circle', cx: 0, cz: 0, r: 44, y0: 0, y1: 7.5, kind: 'plateau' },
+        // Center Bayou Cauldron Landmark
+        { shape: 'circle', cx: 0, cz: 0, r: 7.8, y0: 7.5, y1: 21, kind: 'landmark' }
       ],
       ramps: [
-        { x0: -124, x1: -92, z0: -98, z1: -56, dir: 'z+', yStart: 0, yEnd: 10 },
-        { x0: -124, x1: -92, z0: 56, z1: 98, dir: 'z-', yStart: 0, yEnd: 10 },
-        { x0: 92, x1: 124, z0: -98, z1: -56, dir: 'z+', yStart: 0, yEnd: 10 },
-        { x0: 92, x1: 124, z0: 56, z1: 98, dir: 'z-', yStart: 0, yEnd: 10 }
+        { x0: -15, x1: 15, z0: -82, z1: -40, dir: 'z+', yStart: 0, yEnd: 7.5, curve: 'skate' },
+        { x0: -15, x1: 15, z0: 40, z1: 82, dir: 'z-', yStart: 0, yEnd: 7.5, curve: 'skate' }
       ],
       jumpPads: [
-        { x: 0, y: 0, z: -48, r: 6.8, vy: 45, boostForward: 22 },
-        { x: 0, y: 0, z: 48, r: 6.8, vy: 45, boostForward: 22 },
-        { x: -162, y: 0, z: 0, r: 6.8, vy: 45, boostForward: 24 },
-        { x: 162, y: 0, z: 0, r: 6.8, vy: 45, boostForward: 24 }
+        { x: -71, y: 0, z: 0, r: 7.0, vy: 44, boostForward: 24 },
+        { x: 71, y: 0, z: 0, r: 7.0, vy: 44, boostForward: 24 }
       ],
       boostPads: [
-        { x: 0, y: 10, z: 0, r: 6.5 },
-        { x: -108, y: 0, z: 0, r: 6.2 },
-        { x: 108, y: 0, z: 0, r: 6.2 }
+        { x: 0, y: 0, z: -102, r: 6.8 },
+        { x: 0, y: 0, z: 102, r: 6.8 },
+        { x: -138, y: 0, z: 0, r: 6.8 },
+        { x: 138, y: 0, z: 0, r: 6.8 },
+        { x: -24, y: 7.5, z: 0, r: 6.0 },
+        { x: 24, y: 7.5, z: 0, r: 6.0 }
       ],
       zones: [
-        { type: 'hazard', sub: 'acid', x: -46, y: 0, z: -66, r: 16, dmg: 12, bounceVy: 8 },
-        { type: 'hazard', sub: 'acid', x: 46, y: 0, z: 66, r: 16, dmg: 12, bounceVy: 8 },
-        { type: 'hazard', sub: 'acid', x: -46, y: 0, z: 66, r: 16, dmg: 12, bounceVy: 8 },
-        { type: 'hazard', sub: 'acid', x: 46, y: 0, z: -66, r: 16, dmg: 12, bounceVy: 8 }
+        { type: 'hazard', sub: 'acid', x: -64, y: 0, z: -58, r: 14, dmg: 12, bounceVy: 8 },
+        { type: 'hazard', sub: 'acid', x: 64, y: 0, z: 58, r: 14, dmg: 12, bounceVy: 8 },
+        { type: 'hazard', sub: 'acid', x: -64, y: 0, z: 58, r: 14, dmg: 12, bounceVy: 8 },
+        { type: 'hazard', sub: 'acid', x: 64, y: 0, z: -58, r: 14, dmg: 12, bounceVy: 8 }
       ],
       spawns: [
-        { x: 0, y: 0, z: 72, yaw: 0 },
-        { x: 0, y: 0, z: -72, yaw: Math.PI },
-        { x: -108, y: 10, z: -36, yaw: -Math.PI / 2 },
-        { x: 108, y: 10, z: 36, yaw: Math.PI / 2 },
-        { x: 0, y: 10, z: 0, yaw: 0 }
+        { x: 0, y: 0, z: 94, yaw: 0 },
+        { x: 0, y: 0, z: -94, yaw: Math.PI },
+        { x: -124, y: 0, z: 0, yaw: -Math.PI / 2 },
+        { x: 124, y: 0, z: 0, yaw: Math.PI / 2 },
+        { x: 0, y: 7.5, z: 24, yaw: 0 }
       ],
       mysteryBoxes: [
-        { x: -42, y: 10, z: 0 },
-        { x: 42, y: 10, z: 0 },
-        { x: -108, y: 10, z: 36 },
-        { x: 108, y: 10, z: -36 },
-        { x: 0, y: 0, z: -26 },
-        { x: 0, y: 0, z: 26 },
-        { x: -72, y: 0, z: -84 },
-        { x: 72, y: 0, z: 84 },
-        { x: -72, y: 0, z: 84 },
-        { x: 72, y: 0, z: -84 },
-        { x: -158, y: 0, z: -56 },
-        { x: 158, y: 0, z: 56 }
+        { x: -24, y: 7.5, z: -16 },
+        { x: 24, y: 7.5, z: 16 },
+        { x: -104, y: 0, z: 0 },
+        { x: 104, y: 0, z: 0 },
+        { x: -34, y: 0, z: -90 },
+        { x: 34, y: 0, z: 90 },
+        { x: -140, y: 0, z: -32 },
+        { x: 140, y: 0, z: 32 }
       ]
     },
 
     cyber: {
       id: 'cyber',
       name: 'Neon Reactor',
-      halfW: 180,
-      halfD: 120,
-      deckY: 10,
-      skyTop: '#0d3b46',
-      skyBottom: '#3ed49a',
-      fogColor: '#1d7666',
-      groundA: '#0b2924',
-      groundB: '#123b34',
-      deckColor: '#18c499',
-      wallColor: '#0b221e',
+      shape: 'oval',
+      halfW: 178,
+      halfD: 128,
+      cornerRadius: 0,
+      deckY: 8.0,
+      skyTop: '#0d354f',
+      skyBottom: '#42f5b3',
+      fogColor: '#1b7a6b',
+      groundA: '#0c2e29',
+      groundB: '#13423b',
+      ringRoadColor: '#113a34',
+      deckColor: '#1ce0af',
+      wallColor: '#0a211e',
+      sideColor: '#145248',
       trimColor: '#7fe0d0',
       scenery: 'pylons',
       solids: [
-        // Twin Reactor Wings with Neon Underpass Tunnels
-        { x0: -140, x1: -64, z0: -64, z1: -18, y0: 0, y1: 10, kind: 'plateau' },
-        { x0: -140, x1: -64, z0: 18, z1: 64, y0: 0, y1: 10, kind: 'plateau' },
-        { x0: -140, x1: -64, z0: -18, z1: 18, y0: 8.0, y1: 10, kind: 'tunnel_roof' },
-        { x0: 64, x1: 140, z0: -64, z1: -18, y0: 0, y1: 10, kind: 'plateau' },
-        { x0: 64, x1: 140, z0: 18, z1: 64, y0: 0, y1: 10, kind: 'plateau' },
-        { x0: 64, x1: 140, z0: -18, z1: 18, y0: 8.0, y1: 10, kind: 'tunnel_roof' },
-        // Twin North & South Reactor Overpass Bridges
-        { x0: -64, x1: 64, z0: -56, z1: -28, y0: 8.2, y1: 10, kind: 'bridge' },
-        { x0: -64, x1: 64, z0: 28, z1: 56, y0: 8.2, y1: 10, kind: 'bridge' },
-        // Core Reactor Pillar in center
-        { x0: -10, x1: 10, z0: -10, z1: 10, y0: 0, y1: 11, kind: 'block' }
+        // Central Circular Neon Reactor Disc
+        { shape: 'circle', cx: 0, cz: 0, r: 45, y0: 0, y1: 8.0, kind: 'plateau' },
+        // Center Core Reactor Beacon Landmark
+        { shape: 'circle', cx: 0, cz: 0, r: 8.2, y0: 8.0, y1: 23, kind: 'landmark' }
       ],
       ramps: [
-        { x0: -118, x1: -86, z0: -104, z1: -64, dir: 'z+', yStart: 0, yEnd: 10 },
-        { x0: -118, x1: -86, z0: 64, z1: 104, dir: 'z-', yStart: 0, yEnd: 10 },
-        { x0: 86, x1: 118, z0: -104, z1: -64, dir: 'z+', yStart: 0, yEnd: 10 },
-        { x0: 86, x1: 118, z0: 64, z1: 104, dir: 'z-', yStart: 0, yEnd: 10 }
+        { x0: -86, x1: -41, z0: -15, z1: 15, dir: 'x+', yStart: 0, yEnd: 8.0, curve: 'skate' },
+        { x0: 41, x1: 86, z0: -15, z1: 15, dir: 'x-', yStart: 0, yEnd: 8.0, curve: 'skate' }
       ],
       jumpPads: [
-        { x: -32, y: 0, z: 0, r: 6.8, vy: 45, boostForward: 24 },
-        { x: 32, y: 0, z: 0, r: 6.8, vy: 45, boostForward: 24 },
-        { x: -158, y: 0, z: 0, r: 6.8, vy: 46, boostForward: 25 },
-        { x: 158, y: 0, z: 0, r: 6.8, vy: 46, boostForward: 25 }
+        { x: 0, y: 0, z: -72, r: 7.0, vy: 45, boostForward: 25 },
+        { x: 0, y: 0, z: 72, r: 7.0, vy: 45, boostForward: 25 }
       ],
       boostPads: [
-        { x: 0, y: 10, z: -42, r: 6.5 },
-        { x: 0, y: 10, z: 42, r: 6.5 },
-        { x: -102, y: 0, z: 0, r: 6.5 },
-        { x: 102, y: 0, z: 0, r: 6.5 },
-        { x: 0, y: 0, z: -72, r: 6.2 },
-        { x: 0, y: 0, z: 72, r: 6.2 }
+        { x: -140, y: 0, z: 0, r: 6.8 },
+        { x: 140, y: 0, z: 0, r: 6.8 },
+        { x: -72, y: 0, z: -62, r: 6.4 },
+        { x: 72, y: 0, z: 62, r: 6.4 },
+        { x: -24, y: 8.0, z: 0, r: 6.2 },
+        { x: 24, y: 8.0, z: 0, r: 6.2 }
       ],
       zones: [
-        { type: 'portal', x: 0, y: 0, z: -98, r: 9.5, tx: 0, ty: 0, tz: 88 },
-        { type: 'portal', x: 0, y: 0, z: 98, r: 9.5, tx: 0, ty: 0, tz: -88 },
-        { type: 'portal', x: -102, y: 10, z: 0, r: 8.5, tx: 102, ty: 10, tz: 0 },
-        { type: 'portal', x: 102, y: 10, z: 0, r: 8.5, tx: -102, ty: 10, tz: 0 }
+        { type: 'portal', x: 0, y: 0, z: -102, r: 9.5, tx: 0, ty: 0, tz: 88 },
+        { type: 'portal', x: 0, y: 0, z: 102, r: 9.5, tx: 0, ty: 0, tz: -88 }
       ],
       spawns: [
-        { x: -36, y: 0, z: 76, yaw: 0 },
-        { x: 36, y: 0, z: -76, yaw: Math.PI },
-        { x: -102, y: 10, z: -42, yaw: -Math.PI / 2 },
-        { x: 102, y: 10, z: 42, yaw: Math.PI / 2 },
-        { x: 0, y: 0, z: 24, yaw: 0 }
+        { x: -38, y: 0, z: 88, yaw: 0 },
+        { x: 38, y: 0, z: -88, yaw: Math.PI },
+        { x: -124, y: 0, z: 0, yaw: -Math.PI / 2 },
+        { x: 124, y: 0, z: 0, yaw: Math.PI / 2 },
+        { x: 0, y: 8.0, z: 24, yaw: 0 }
       ],
       mysteryBoxes: [
-        { x: -36, y: 10, z: -42 },
-        { x: 36, y: 10, z: 42 },
-        { x: -124, y: 10, z: -40 },
-        { x: 124, y: 10, z: 40 },
-        { x: -36, y: 0, z: -42 },
-        { x: 36, y: 0, z: 42 },
-        { x: -36, y: 0, z: 42 },
-        { x: 36, y: 0, z: -42 },
-        { x: -158, y: 0, z: -64 },
-        { x: 158, y: 0, z: 64 },
-        { x: -64, y: 0, z: 0 },
-        { x: 64, y: 0, z: 0 }
+        { x: -24, y: 8.0, z: -16 },
+        { x: 24, y: 8.0, z: 16 },
+        { x: -104, y: 0, z: -56 },
+        { x: 104, y: 0, z: -56 },
+        { x: -104, y: 0, z: 56 },
+        { x: 104, y: 0, z: 56 },
+        { x: -140, y: 0, z: -34 },
+        { x: 140, y: 0, z: 34 }
       ]
     },
 
     volcano: {
       id: 'volcano',
       name: 'Magma Crater',
-      halfW: 180,
-      halfD: 120,
-      deckY: 10,
-      skyTop: '#6e2830',
-      skyBottom: '#ff9e59',
-      fogColor: '#b35539',
-      groundA: '#3d2527',
-      groundB: '#523234',
-      deckColor: '#875559',
+      shape: 'oval',
+      halfW: 176,
+      halfD: 128,
+      cornerRadius: 0,
+      deckY: 8.0,
+      skyTop: '#691f2e',
+      skyBottom: '#ffa154',
+      fogColor: '#b8573c',
+      groundA: '#402528',
+      groundB: '#543236',
+      ringRoadColor: '#4a2b2f',
+      deckColor: '#965b5f',
       wallColor: '#291a1c',
+      sideColor: '#663c40',
       trimColor: '#ff7b3b',
       scenery: 'spires',
       solids: [
-        // Obsidian Ridges with Basalt Lava-Tube Tunnels
-        { x0: -146, x1: -66, z0: -62, z1: -16, y0: 0, y1: 10, kind: 'plateau' },
-        { x0: -146, x1: -66, z0: 16, z1: 62, y0: 0, y1: 10, kind: 'plateau' },
-        { x0: -146, x1: -66, z0: -16, z1: 16, y0: 8.0, y1: 10, kind: 'tunnel_roof' },
-        { x0: 66, x1: 146, z0: -62, z1: -16, y0: 0, y1: 10, kind: 'plateau' },
-        { x0: 66, x1: 146, z0: 16, z1: 62, y0: 0, y1: 10, kind: 'plateau' },
-        { x0: 66, x1: 146, z0: -16, z1: 16, y0: 8.0, y1: 10, kind: 'tunnel_roof' },
-        // Caldera Sky Bridge over Central Lava Pit
-        { x0: -66, x1: 66, z0: -18, z1: 18, y0: 8.2, y1: 10, kind: 'bridge' },
-        // Obsidian Pillars
-        { x0: -48, x1: -34, z0: -92, z1: -78, y0: 0, y1: 9, kind: 'block' },
-        { x0: 34, x1: 48, z0: 78, z1: 92, y0: 0, y1: 9, kind: 'block' }
+        // Central Circular Caldera Rim Plateau
+        { shape: 'circle', cx: 0, cz: 0, r: 44, y0: 0, y1: 8.0, kind: 'plateau' },
+        // Center Volcanic Crystal Spire Landmark
+        { shape: 'circle', cx: 0, cz: 0, r: 8.0, y0: 8.0, y1: 23, kind: 'landmark' }
       ],
       ramps: [
-        { x0: -124, x1: -92, z0: -102, z1: -62, dir: 'z+', yStart: 0, yEnd: 10 },
-        { x0: -124, x1: -92, z0: 62, z1: 102, dir: 'z-', yStart: 0, yEnd: 10 },
-        { x0: 92, x1: 124, z0: -102, z1: -62, dir: 'z+', yStart: 0, yEnd: 10 },
-        { x0: 92, x1: 124, z0: 62, z1: 102, dir: 'z-', yStart: 0, yEnd: 10 }
+        { x0: -84, x1: -40, z0: -15, z1: 15, dir: 'x+', yStart: 0, yEnd: 8.0, curve: 'skate' },
+        { x0: 40, x1: 84, z0: -15, z1: 15, dir: 'x-', yStart: 0, yEnd: 8.0, curve: 'skate' }
       ],
       jumpPads: [
-        { x: 0, y: 0, z: -52, r: 6.8, vy: 46, boostForward: 24 },
-        { x: 0, y: 0, z: 52, r: 6.8, vy: 46, boostForward: 24 },
-        { x: -162, y: 0, z: 0, r: 6.8, vy: 46, boostForward: 25 },
-        { x: 162, y: 0, z: 0, r: 6.8, vy: 46, boostForward: 25 }
+        { x: 0, y: 0, z: -71, r: 7.0, vy: 45, boostForward: 24 },
+        { x: 0, y: 0, z: 71, r: 7.0, vy: 45, boostForward: 24 }
       ],
       boostPads: [
-        { x: 0, y: 10, z: 0, r: 6.5 },
-        { x: -106, y: 0, z: 0, r: 6.2 },
-        { x: 106, y: 0, z: 0, r: 6.2 }
+        { x: 0, y: 0, z: 102, r: 6.8 },
+        { x: -138, y: 0, z: 0, r: 6.8 },
+        { x: 138, y: 0, z: 0, r: 6.8 },
+        { x: -24, y: 8.0, z: 0, r: 6.2 },
+        { x: 24, y: 8.0, z: 0, r: 6.2 }
       ],
       zones: [
-        { type: 'hazard', sub: 'lava', x: 0, y: 0, z: 0, r: 17, dmg: 16, bounceVy: 24 },
-        { type: 'hazard', sub: 'lava', x: -42, y: 0, z: 68, r: 15, dmg: 16, bounceVy: 22 },
-        { type: 'hazard', sub: 'lava', x: 42, y: 0, z: -68, r: 15, dmg: 16, bounceVy: 22 },
-        { type: 'heal', x: 0, y: 0, z: -88, r: 12 }
+        { type: 'hazard', sub: 'lava', x: -62, y: 0, z: 62, r: 15, dmg: 16, bounceVy: 24 },
+        { type: 'hazard', sub: 'lava', x: 62, y: 0, z: -62, r: 15, dmg: 16, bounceVy: 24 },
+        { type: 'heal', x: 0, y: 0, z: -96, r: 12 }
       ],
       spawns: [
-        { x: -24, y: 0, z: 86, yaw: 0 },
-        { x: 24, y: 0, z: -86, yaw: Math.PI },
-        { x: -106, y: 10, z: -38, yaw: -Math.PI / 2 },
-        { x: 106, y: 10, z: 38, yaw: Math.PI / 2 },
-        { x: 0, y: 10, z: 0, yaw: 0 }
+        { x: 0, y: 0, z: 92, yaw: 0 },
+        { x: 34, y: 0, z: -92, yaw: Math.PI },
+        { x: -124, y: 0, z: 0, yaw: -Math.PI / 2 },
+        { x: 124, y: 0, z: 0, yaw: Math.PI / 2 },
+        { x: 0, y: 8.0, z: 24, yaw: 0 }
       ],
       mysteryBoxes: [
-        { x: -40, y: 10, z: 0 },
-        { x: 40, y: 10, z: 0 },
-        { x: -106, y: 10, z: 38 },
-        { x: 106, y: 10, z: -38 },
-        { x: -44, y: 0, z: -34 },
-        { x: 44, y: 0, z: 34 },
-        { x: -44, y: 0, z: 34 },
-        { x: 44, y: 0, z: -34 },
-        { x: -158, y: 0, z: -56 },
-        { x: 158, y: 0, z: 56 },
-        { x: 0, y: 0, z: 88 },
-        { x: 0, y: 0, z: -88 }
+        { x: -24, y: 8.0, z: -16 },
+        { x: 24, y: 8.0, z: 16 },
+        { x: -104, y: 0, z: -56 },
+        { x: 104, y: 0, z: 56 },
+        { x: -140, y: 0, z: 32 },
+        { x: 140, y: 0, z: -32 },
+        { x: -58, y: 0, z: -86 },
+        { x: 58, y: 0, z: 86 }
       ]
     }
   };
@@ -546,6 +452,23 @@
     return res;
   }
 
+  const HILL_SKIRT_W = 18.0;
+
+  function getHillSlopeRatio(u) {
+    if (u <= 0) return 1;
+    if (u >= 1) return 0;
+    const fCut = 0.22;
+    const denom = 1 - fCut;
+    if (u <= fCut) {
+      return 1 - (u * u) / (2 * fCut * denom);
+    }
+    if (u >= 1 - fCut) {
+      const v = 1 - u;
+      return (v * v) / (2 * fCut * denom);
+    }
+    return 1 - (u - 0.5 * fCut) / denom;
+  }
+
   function getRampParam(ramp, x, z) {
     if (ramp.dir === 'z+') return clamp((z - ramp.z0) / (ramp.z1 - ramp.z0), 0, 1);
     if (ramp.dir === 'z-') return clamp((ramp.z1 - z) / (ramp.z1 - ramp.z0), 0, 1);
@@ -557,6 +480,42 @@
     const t = getRampParam(ramp, x, z);
     const shaped = ramp.curve === 'skate' ? (t * t * (3 - 2 * t)) : t;
     return ramp.yStart + shaped * (ramp.yEnd - ramp.yStart);
+  }
+
+  function getRampSlopedHeight(ramp, x, z) {
+    const sw = ramp.sideSkirtW || HILL_SKIRT_W;
+    if (ramp.dir === 'z+' || ramp.dir === 'z-') {
+      if (z < ramp.z0 - 0.3 || z > ramp.z1 + 0.3) return null;
+      const sideDist = x < ramp.x0 ? ramp.x0 - x : x > ramp.x1 ? x - ramp.x1 : 0;
+      if (sideDist > sw) return null;
+      const hTop = getRampHeight(ramp, x, z);
+      return ramp.yStart + (hTop - ramp.yStart) * getHillSlopeRatio(sideDist / sw);
+    }
+    if (x < ramp.x0 - 0.3 || x > ramp.x1 + 0.3) return null;
+    const sideDist = z < ramp.z0 ? ramp.z0 - z : z > ramp.z1 ? z - ramp.z1 : 0;
+    if (sideDist > sw) return null;
+    const hTop = getRampHeight(ramp, x, z);
+    return ramp.yStart + (hTop - ramp.yStart) * getHillSlopeRatio(sideDist / sw);
+  }
+
+  function getPlateauSlopedHeight(s, x, z) {
+    if (s.kind !== 'plateau') return null;
+    const sw = s.skirtW || HILL_SKIRT_W;
+    if (s.shape === 'circle') {
+      const d = Math.hypot(x - s.cx, z - s.cz);
+      if (d <= s.r) return s.y1;
+      if (d <= s.r + sw) {
+        return s.y0 + (s.y1 - s.y0) * getHillSlopeRatio((d - s.r) / sw);
+      }
+      return null;
+    }
+    const dx = x < s.x0 ? s.x0 - x : x > s.x1 ? x - s.x1 : 0;
+    const dz = z < s.z0 ? s.z0 - z : z > s.z1 ? z - s.z1 : 0;
+    const dist = Math.hypot(dx, dz);
+    if (dist <= sw) {
+      return s.y0 + (s.y1 - s.y0) * getHillSlopeRatio(dist / sw);
+    }
+    return null;
   }
 
   function getRampPitch(ramp, x, z, nfx, nfz) {
@@ -581,6 +540,11 @@
   }
 
   function isPointOutsideArena(mapDef, x, z, pad = 0) {
+    if (mapDef.shape === 'oval') {
+      const rx = Math.max(1, mapDef.halfW - pad);
+      const rz = Math.max(1, mapDef.halfD - pad);
+      return (x * x) / (rx * rx) + (z * z) / (rz * rz) > 1;
+    }
     const cornerR = mapDef.cornerRadius || 0;
     if (cornerR <= 0) {
       return x < -mapDef.halfW + pad || x > mapDef.halfW - pad || z < -mapDef.halfD + pad || z > mapDef.halfD - pad;
@@ -597,18 +561,40 @@
     return (dx * dx + dz * dz) > (maxCornerR * maxCornerR);
   }
 
+  function isPointInSolidFootprint(s, x, z, pad = 0) {
+    if (s.shape === 'circle') {
+      const r = s.r + pad;
+      const dx = x - s.cx;
+      const dz = z - s.cz;
+      return dx * dx + dz * dz <= r * r;
+    }
+    const cr = Math.min(s.cornerR || 0, (s.x1 - s.x0) * 0.49, (s.z1 - s.z0) * 0.49);
+    if (cr > 0.05) {
+      const cx = clamp(x, s.x0 + cr, s.x1 - cr);
+      const cz = clamp(z, s.z0 + cr, s.z1 - cr);
+      const rTot = cr + pad;
+      return (x - cx) ** 2 + (z - cz) ** 2 <= rTot * rTot;
+    }
+    return x >= s.x0 - pad && x <= s.x1 + pad && z >= s.z0 - pad && z <= s.z1 + pad;
+  }
+
   function getSupportY(mapDef, x, y, z) {
     let supportY = 0;
     const pad = 0.6;
     for (const s of mapDef.solids) {
-      if (x >= s.x0 - pad && x <= s.x1 + pad && z >= s.z0 - pad && z <= s.z1 + pad) {
+      if (s.kind === 'plateau') {
+        const py = getPlateauSlopedHeight(s, x, z);
+        if (py !== null && y >= py - 2.6 && py > supportY) {
+          supportY = py;
+        }
+      } else if (isPointInSolidFootprint(s, x, z, pad)) {
         if (y >= s.y1 - 1.8 && s.y1 > supportY) supportY = s.y1;
       }
     }
     for (const r of mapDef.ramps) {
-      if (x >= r.x0 - 0.3 && x <= r.x1 + 0.3 && z >= r.z0 - 0.3 && z <= r.z1 + 0.3) {
-        const ry = getRampHeight(r, x, z);
-        if (y >= ry - 2.0 && ry > supportY) supportY = ry;
+      const ry = getRampSlopedHeight(r, x, z);
+      if (ry !== null && y >= ry - 2.6 && ry > supportY) {
+        supportY = ry;
       }
     }
     return supportY;
@@ -618,16 +604,13 @@
     if (isPointOutsideArena(mapDef, x, z, pad)) return true;
     if (y < 0) return true;
     for (const s of mapDef.solids) {
-      if (y < s.y0 - pad || y > s.y1 + pad) continue;
-      const cr = Math.min(s.cornerR || 0, (s.x1 - s.x0) * 0.49, (s.z1 - s.z0) * 0.49);
-      if (cr > 0.05) {
-        const cx = clamp(x, s.x0 + cr, s.x1 - cr);
-        const cz = clamp(z, s.z0 + cr, s.z1 - cr);
-        const rTot = cr + pad;
-        if ((x - cx) ** 2 + (z - cz) ** 2 <= rTot * rTot) return true;
-      } else if (x >= s.x0 - pad && x <= s.x1 + pad && z >= s.z0 - pad && z <= s.z1 + pad) {
-        return true;
+      if (s.kind === 'plateau') {
+        const py = getPlateauSlopedHeight(s, x, z);
+        if (py !== null && y >= s.y0 - pad && y < py - 0.35) return true;
+        continue;
       }
+      if (y < s.y0 - pad || y > s.y1 + pad) continue;
+      if (isPointInSolidFootprint(s, x, z, pad)) return true;
     }
     return false;
   }
@@ -655,6 +638,7 @@
       portalCooldown: 0,
       hazardCooldown: 0,
       hazardSlowTimer: 0,
+      freezeTimer: 0,
       zoneHealFrac: 0,
       grounded: true,
       airTime: 0,
@@ -717,7 +701,54 @@
     return true;
   }
 
+  function resolveCircleHorizontal(kart, cx, cz, r, kartRadius) {
+    const effR = r + kartRadius;
+    const dx = kart.x - cx;
+    const dz = kart.z - cz;
+    const d2 = dx * dx + dz * dz;
+    if (d2 >= effR * effR) return false;
+    let nx = 1;
+    let nz = 0;
+    if (d2 > 0.00001) {
+      const d = Math.sqrt(d2);
+      nx = dx / d;
+      nz = dz / d;
+    }
+    kart.x = cx + nx * effR;
+    kart.z = cz + nz * effR;
+    const vn = kart.vx * nx + kart.vz * nz;
+    if (vn < 0) {
+      kart.vx -= vn * nx * 1.05;
+      kart.vz -= vn * nz * 1.05;
+    }
+    return true;
+  }
+
   function resolveArenaBoundary(kart, map) {
+    if (map.shape === 'oval') {
+      const rx = Math.max(4, map.halfW - KART_RADIUS);
+      const rz = Math.max(4, map.halfD - KART_RADIUS);
+      const nxq = kart.x / rx;
+      const nzq = kart.z / rz;
+      const s = nxq * nxq + nzq * nzq;
+      if (s > 1) {
+        const inv = 1 / Math.sqrt(s);
+        kart.x *= inv;
+        kart.z *= inv;
+        // Outward unit normal of ellipse at boundary point
+        const gx = kart.x / (rx * rx);
+        const gz = kart.z / (rz * rz);
+        const glen = Math.hypot(gx, gz) || 1;
+        const nx = gx / glen;
+        const nz = gz / glen;
+        const vn = kart.vx * nx + kart.vz * nz;
+        if (vn > 0) {
+          kart.vx -= vn * nx * 1.04;
+          kart.vz -= vn * nz * 1.04;
+        }
+      }
+      return;
+    }
     const cornerR = map.cornerRadius || 0;
     if (cornerR <= 0) {
       const limX = map.halfW - KART_RADIUS;
@@ -786,10 +817,13 @@
 
   function stepKart(kart, input, dt, mapDef) {
     const map = mapDef || MAPS_3D.grove;
-    const throttle = clamp(Number(input.throttle) || 0, -1, 1);
-    const steerIn = clamp(Number(input.steer) || 0, -1, 1); // +1 left, -1 right
-    const wantDrift = Boolean(input.drift);
-    const wantJump = Boolean(input.jump);
+    if (kart.freezeTimer > 0) kart.freezeTimer = Math.max(0, kart.freezeTimer - dt);
+    const isFrozen = kart.freezeTimer > 0;
+    const throttle = isFrozen ? 0 : clamp(Number(input.throttle) || 0, -1, 1);
+    const steerIn = isFrozen ? 0.35 : clamp(Number(input.steer) || 0, -1, 1); // +1 left, -1 right
+    const wantDrift = isFrozen ? false : Boolean(input.drift);
+    const wantJump = isFrozen ? false : Boolean(input.jump);
+    if (isFrozen) kart.boostTimer = 0;
 
     if (kart.boostTimer > 0) kart.boostTimer = Math.max(0, kart.boostTimer - dt);
     if (kart.jumpPadCooldown > 0) kart.jumpPadCooldown = Math.max(0, kart.jumpPadCooldown - dt);
@@ -882,10 +916,12 @@
       forwardSpeed *= Math.max(0, 1 - drag * dt);
     }
 
-    // Lateral tire grip (lower grip while drifting for sweet slide feel)
-    const grip = kart.grounded
-      ? (kart.driftDir !== 0 ? TUNING.driftGrip : TUNING.normalGrip)
-      : 0.4;
+    // Lateral tire grip (lower grip while drifting or frozen inside ice bubble)
+    const grip = isFrozen
+      ? 1.1
+      : kart.grounded
+        ? (kart.driftDir !== 0 ? TUNING.driftGrip : TUNING.normalGrip)
+        : 0.4;
     lateralSpeed *= Math.max(0, 1 - grip * dt);
     if (kart.driftDir !== 0) {
       lateralSpeed += kart.driftDir * -10 * dt;
@@ -893,6 +929,8 @@
 
     kart.vx = nfx * forwardSpeed + nrx * lateralSpeed;
     kart.vz = nfz * forwardSpeed + nrz * lateralSpeed;
+
+    const wasGrounded = kart.grounded;
 
     // Integrate horizontal & vertical movement
     kart.x += kart.vx * dt;
@@ -903,40 +941,35 @@
     // 1. Arena outer walls (curved rounded boundary if cornerRadius is set)
     resolveArenaBoundary(kart, map);
 
-    // 2. Horizontal collisions against solids & ramp sidewalls (matching rounded corner SDF)
+    // 2. Horizontal collisions ONLY against true vertical obstacles (landmarks, pillars, rails, blocks)
+    //    Drivable ramps & raised plateau hill skirts have NO side walls so karts climb from any angle!
     for (const s of map.solids) {
+      if (s.kind === 'plateau') continue;
       if (kart.y + 1.25 < s.y1 && kart.y + KART_HEIGHT > s.y0) {
-        resolveBoxHorizontal(kart, s.x0, s.x1, s.z0, s.z1, KART_RADIUS, s.cornerR || 0);
-      }
-    }
-
-    for (const r of map.ramps) {
-      if (
-        kart.x + KART_RADIUS > r.x0 && kart.x - KART_RADIUS < r.x1 &&
-        kart.z + KART_RADIUS > r.z0 && kart.z - KART_RADIUS < r.z1
-      ) {
-        const ry = getRampHeight(r, kart.x, kart.z);
-        if (kart.y < ry - 1.9) {
-          resolveBoxHorizontal(kart, r.x0, r.x1, r.z0, r.z1, KART_RADIUS, r.curve === 'skate' ? 1.5 : 0);
+        if (s.shape === 'circle') {
+          resolveCircleHorizontal(kart, s.cx, s.cz, s.r, KART_RADIUS);
+        } else {
+          resolveBoxHorizontal(kart, s.x0, s.x1, s.z0, s.z1, KART_RADIUS, s.cornerR || 0);
         }
       }
     }
 
-    // 3. Support floor & ceiling resolution (two height levels + ramps + tunnels)
+    // 3. Support floor & ceiling resolution (hills, ramps, side slopes, upper decks & open underpasses)
     let supportY = 0;
-    let targetPitch = 0;
     const pad = 0.65;
 
     for (const s of map.solids) {
-      if (
-        kart.x >= s.x0 - pad && kart.x <= s.x1 + pad &&
-        kart.z >= s.z0 - pad && kart.z <= s.z1 + pad
-      ) {
+      if (s.kind === 'plateau') {
+        const py = getPlateauSlopedHeight(s, kart.x, kart.z);
+        if (py !== null && kart.y >= py - 2.8 && py > supportY) {
+          supportY = py;
+        }
+      } else if (isPointInSolidFootprint(s, kart.x, kart.z, pad)) {
         // Upper deck floor
         if (kart.y >= s.y1 - 2.0 && s.y1 > supportY) {
           supportY = s.y1;
         }
-        // Tunnel / bridge underside ceiling
+        // Tunnel / bridge underside ceiling (keeps tunnels & under-bridge paths open!)
         if (kart.y < s.y0 && kart.y + KART_HEIGHT > s.y0) {
           kart.y = s.y0 - KART_HEIGHT;
           if (kart.vy > 0) kart.vy = 0;
@@ -945,23 +978,35 @@
     }
 
     for (const r of map.ramps) {
-      if (
-        kart.x >= r.x0 - 0.3 && kart.x <= r.x1 + 0.3 &&
-        kart.z >= r.z0 - 0.3 && kart.z <= r.z1 + 0.3
-      ) {
-        const ry = getRampHeight(r, kart.x, kart.z);
-        if (kart.y >= ry - 2.2 && ry > supportY) {
-          supportY = ry;
-          targetPitch = getRampPitch(r, kart.x, kart.z, nfx, nfz);
-        }
+      const ry = getRampSlopedHeight(r, kart.x, kart.z);
+      if (ry !== null && kart.y >= ry - 2.8 && ry > supportY) {
+        supportY = ry;
       }
     }
 
-    if (kart.y <= supportY) {
+    // Smooth crest & downhill slope hugging (prevents bouncing on rounded crests & side hills)
+    let targetPitch = 0;
+    let targetSlopeRoll = 0;
+    const canHugSlope = wasGrounded && !wantJump && kart.vy <= 2.2 && kart.jumpPadCooldown <= 0.45 && kart.y > supportY && (kart.y - supportY) <= 1.25;
+    if (kart.y <= supportY || canHugSlope) {
       kart.y = supportY;
-      if (kart.vy < 0) kart.vy = 0;
+      if (kart.vy < 0 || canHugSlope) kart.vy = 0;
       kart.grounded = true;
       kart.airTime = 0;
+
+      if (supportY > 0.02) {
+        const eps = 1.1;
+        const hF = getSupportY(map, kart.x + nfx * eps, kart.y + 1.6, kart.z + nfz * eps);
+        const hB = getSupportY(map, kart.x - nfx * eps, kart.y + 1.6, kart.z - nfz * eps);
+        const hR = getSupportY(map, kart.x + nrx * eps, kart.y + 1.6, kart.z + nrz * eps);
+        const hL = getSupportY(map, kart.x - nrx * eps, kart.y + 1.6, kart.z - nrz * eps);
+        if (Math.abs(hF - hB) < 2.4) {
+          targetPitch = clamp(Math.atan((hF - hB) / (2 * eps)), -0.58, 0.58);
+        }
+        if (Math.abs(hR - hL) < 2.4) {
+          targetSlopeRoll = clamp(Math.atan((hR - hL) / (2 * eps)), -0.58, 0.58);
+        }
+      }
     } else {
       kart.grounded = false;
       kart.airTime += dt;
@@ -1002,8 +1047,9 @@
     kart.speed = kart.vx * nfx + kart.vz * nfz;
     kart.wheelSpin += kart.speed * dt * 1.4;
     kart.pitch += (targetPitch - kart.pitch) * Math.min(1, dt * 14);
-    const targetRoll = (kart.driftDir !== 0 ? kart.driftDir * 0.14 : steerIn * 0.07) * speedRatio;
-    kart.roll += (targetRoll - kart.roll) * Math.min(1, dt * 10);
+    const leanRoll = (kart.driftDir !== 0 ? kart.driftDir * 0.14 : steerIn * 0.07) * speedRatio;
+    const targetRoll = clamp(targetSlopeRoll + leanRoll, -0.62, 0.62);
+    kart.roll += (targetRoll - kart.roll) * Math.min(1, dt * 12);
 
     return { triggeredJumpPad, triggeredBoostPad };
   }
@@ -1012,11 +1058,15 @@
     KART_RADIUS,
     KART_HEIGHT,
     GRAVITY,
+    HILL_SKIRT_W,
     TUNING,
     WEAPONS_3D,
     MAPS_3D,
     getMap,
+    getHillSlopeRatio,
     getRampHeight,
+    getRampSlopedHeight,
+    getPlateauSlopedHeight,
     getSupportY,
     isPointOutsideArena,
     isPointSolid3D,

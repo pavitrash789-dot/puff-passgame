@@ -1689,6 +1689,56 @@ body.is-touch .attack-btn-cd {
   font-weight: 800;
 }
 
+.target-warning {
+  position: absolute;
+  top: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 24;
+  pointer-events: none;
+  padding: 6px 16px;
+  border-radius: 999px;
+  background: rgba(255, 59, 92, 0.92);
+  border: 2px solid #091b3a;
+  color: #fffbe6;
+  font-family: var(--font-display);
+  font-size: 0.9rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  box-shadow: 0 4px 0 #091b3a, 0 8px 20px rgba(255, 59, 92, 0.45);
+  animation: warnPulse 0.48s ease-in-out infinite alternate;
+}
+
+@keyframes warnPulse {
+  from { transform: translateX(-50%) scale(0.96); }
+  to { transform: translateX(-50%) scale(1.06); }
+}
+
+.trap-toast {
+  position: absolute;
+  top: 114px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  pointer-events: none;
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffd447 0%, #ff8a3d 100%);
+  border: 2.5px solid #091b3a;
+  color: #091b3a;
+  font-family: var(--font-display);
+  font-size: 1.02rem;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  box-shadow: 0 4px 0 #091b3a, 0 10px 24px rgba(255, 138, 61, 0.45);
+  animation: trapPop 0.25s cubic-bezier(0.22, 1.35, 0.36, 1);
+}
+
+@keyframes trapPop {
+  from { transform: translateX(-50%) scale(0.65); opacity: 0; }
+  to { transform: translateX(-50%) scale(1); opacity: 1; }
+}
+
 .debug-overlay {
   position: absolute;
   top: 66px;

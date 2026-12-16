@@ -135,6 +135,9 @@ class Room {
 
     player.ws = ws;
     player.connected = true;
+    this.tokenToPlayerId.delete(player.sessionToken);
+    player.sessionToken = crypto.randomBytes(16).toString('hex');
+    this.tokenToPlayerId.set(player.sessionToken, player.id);
 
     if (this.sim) {
       this.sim.setPlayerConnected(player.id, true);
@@ -164,12 +167,7 @@ class Room {
         gameTimeMinutes: this.gameTimeMinutes,
         mapId: this.mapId
       });
-      if (this.sim.phase === 'upgrade') {
-        const cards = this.sim.getUpgradeStateForPlayer(player.id);
-        if (cards) {
-          this.sendTo(player, { type: 'upgrade_offer', cards });
-        }
-      } else if (this.sim.phase === 'gameover') {
+      if (this.sim.phase === 'gameover') {
         this.sendTo(player, this.buildGameOverPayload());
       }
     }
@@ -353,15 +351,7 @@ class Room {
 
   onSimPhaseChange(newPhase, wave) {
     this.touchActivity();
-    if (newPhase === 'upgrade') {
-      for (const p of this.players.values()) {
-        if (!p.connected) continue;
-        const cards = this.sim.getUpgradeStateForPlayer(p.id);
-        if (cards) {
-          this.sendTo(p, { type: 'upgrade_offer', cards });
-        }
-      }
-    } else if (newPhase === 'gameover') {
+    if (newPhase === 'gameover') {
       if (wave > this.bestWave) {
         this.bestWave = wave;
       }
@@ -436,16 +426,6 @@ class Room {
     this.touchActivity();
     if (typeof this.sim.triggerPlayerAttack === 'function') {
       this.sim.triggerPlayerAttack(playerId, aimX, aimY);
-    }
-  }
-
-  handlePickUpgrade(playerId, choiceIndex) {
-    if (this.state !== 'playing' || !this.sim) return;
-    this.touchActivity();
-    const ok = this.sim.pickUpgrade(playerId, choiceIndex);
-    if (ok) {
-      const p = this.players.get(playerId);
-      if (p) this.sendTo(p, { type: 'upgrade_picked', choiceIndex });
     }
   }
 

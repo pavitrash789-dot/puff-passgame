@@ -13,7 +13,7 @@ function httpGet(port, path) {
     http.get(`http://localhost:${port}${path}`, (res) => {
       let data = '';
       res.on('data', (c) => { data += c; });
-      res.on('end', () => resolve({ status: res.statusCode, body: data }));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: data }));
     }).on('error', reject);
   });
 }
@@ -59,7 +59,7 @@ function connectClient(port, forwardedIp) {
 
 async function runTests() {
   const TEST_PORT = 3456;
-  const { server, rooms, shutdown } = createGameServer();
+  const { server, rooms, shutdown } = createGameServer({ trustProxy: true });
   await new Promise((res) => server.listen(TEST_PORT, res));
   console.log(`Test server started on port ${TEST_PORT}`);
 
@@ -171,6 +171,7 @@ async function runTests() {
     const rejoined = await p1Re.waitFor((m) => m.type === 'joined');
     assert.strictEqual(rejoined.reconnected, true);
     assert.strictEqual(rejoined.roomId, gRoomId);
+    assert.ok(rejoined.sessionToken && rejoined.sessionToken !== token1, 'Reconnect rotates sessionToken');
 
     // Malformed input clamping / resilience (private room has 1 human + 0 bots)
     p1Re.send('not json {{{');
@@ -245,58 +246,58 @@ async function runTests() {
     assert.ok(kb.x - ka.x >= KartPhysics.KART_RADIUS * 1.9, 'Bump collision should separate overlapping karts');
     console.log('PASS: 3D kart-to-kart bump collision works');
 
-    // 9. Phase 1 + Emerald Sunburst Curved Geometry, Ramp Climbing & Clutter Removal
+    // 9. Phase 1: Round Emerald Sunburst (Oval Arena, Ring Road, Landmark, Curved Ramps, Zero Clutter)
     const grove3d = KartPhysics.getMap('grove');
     assert.ok(grove3d.halfW * 2 * grove3d.halfD * 2 > 1600 * 900 * 0.05);
-    assert.strictEqual(grove3d.solids.filter((s) => s.kind === 'block').length, 0, 'B1-B4 clutter blocks must be removed from grove');
-    assert.strictEqual(grove3d.cornerRadius, 34, 'Outer boundary should have curved cornerRadius');
+    assert.strictEqual(grove3d.shape, 'oval', 'Emerald Sunburst must use smooth oval arena');
+    assert.strictEqual(grove3d.solids.filter((s) => s.kind === 'block' || s.kind === 'pillar' || s.kind === 'rail').length, 0, 'Clutter blocks/pillars/rails must be removed from grove');
 
-    // Every curved ramp must be climbable at low speed & diagonal angles, and roll down smoothly
+    // Every curved ramp must climb smoothly up onto the Central Sunburst Plaza (y=7.5) at low speed & diagonal angles
     for (const r of grove3d.ramps) {
-      const rx = (r.x0 + r.x1) / 2;
-      const startZ = r.dir === 'z+' ? r.z0 - 4 : r.z1 + 4;
-      const yawUp = r.dir === 'z+' ? Math.PI : 0;
-      const lowKart = KartPhysics.createKartState('lrk', 'LowRamp', 0, { x: rx, y: 0, z: startZ, yaw: yawUp });
+      const rz = (r.z0 + r.z1) / 2;
+      const startX = r.dir === 'x+' ? r.x0 - 5 : r.x1 + 5;
+      const yawUp = r.dir === 'x+' ? -Math.PI / 2 : Math.PI / 2;
+      const lowKart = KartPhysics.createKartState('lrk', 'LowRamp', 0, { x: startX, y: 0, z: rz, yaw: yawUp });
       let lowPeakY = 0;
-      for (let i = 0; i < 90; i++) {
+      for (let i = 0; i < 80; i++) {
         KartPhysics.stepKart(lowKart, { throttle: 0.42, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
         if (lowKart.y > lowPeakY) lowPeakY = lowKart.y;
       }
-      assert.ok(lowPeakY >= 9.8, `Low-speed climb on ${r.dir} ramp failed, peakY=${lowPeakY}`);
+      assert.ok(lowPeakY >= 7.3, `Low-speed climb on ${r.dir} ramp failed, peakY=${lowPeakY}`);
 
-      const diagKart = KartPhysics.createKartState('drk', 'DiagRamp', 1, { x: rx - 8, y: 0, z: startZ, yaw: yawUp + (r.dir === 'z+' ? 0.24 : -0.24) });
+      const diagKart = KartPhysics.createKartState('drk', 'DiagRamp', 1, { x: startX, y: 0, z: rz - 5, yaw: yawUp + (r.dir === 'x+' ? 0.2 : -0.2) });
       let diagPeakY = 0;
-      for (let i = 0; i < 75; i++) {
+      for (let i = 0; i < 70; i++) {
         KartPhysics.stepKart(diagKart, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
         if (diagKart.y > diagPeakY) diagPeakY = diagKart.y;
       }
-      assert.ok(diagPeakY >= 9.5, `Diagonal climb on ${r.dir} ramp failed, peakY=${diagPeakY}`);
+      assert.ok(diagPeakY >= 7.2, `Diagonal climb on ${r.dir} ramp failed, peakY=${diagPeakY}`);
     }
 
-    // Drive down NW curved ramp cleanly from y=10 -> y=0 without getting stuck
-    const downKart = KartPhysics.createKartState('dnk', 'DownRamp', 2, { x: -108, y: 10, z: -60, yaw: 0 });
-    for (let i = 0; i < 65; i++) {
+    // Drive smoothly down West curved ramp from Central Plaza (y=7.5 -> y=0)
+    const downKart = KartPhysics.createKartState('dnk', 'DownRamp', 2, { x: -36, y: 7.5, z: 0, yaw: Math.PI / 2 });
+    for (let i = 0; i < 55; i++) {
       KartPhysics.stepKart(downKart, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
     }
-    assert.ok(downKart.y < 0.5 && downKart.z < -105, `Descending curved ramp smoothly reaches ground, y=${downKart.y} z=${downKart.z}`);
+    assert.ok(downKart.y < 0.5 && downKart.x < -82, `Descending curved ramp reaches ring road cleanly, y=${downKart.y} x=${downKart.x}`);
 
-    // Glide cleanly along curved outer corner
-    const cornerKart = KartPhysics.createKartState('ck', 'CornerGlide', 3, { x: 154, y: 0, z: 113, yaw: -1.4 });
-    for (let i = 0; i < 32; i++) {
-      KartPhysics.stepKart(cornerKart, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
+    // Glide cleanly along oval stadium outer wall without stopping
+    const ovalKart = KartPhysics.createKartState('ck', 'OvalGlide', 3, { x: 115, y: 0, z: 95, yaw: -1.6 });
+    for (let i = 0; i < 36; i++) {
+      KartPhysics.stepKart(ovalKart, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
     }
-    assert.ok(!KartPhysics.isPointOutsideArena(grove3d, cornerKart.x, cornerKart.z, KartPhysics.KART_RADIUS - 0.1), 'Corner glider stays inside curved boundary');
-    assert.ok(Math.hypot(cornerKart.vx, cornerKart.vz) > 15, 'Kart glides along curved corner without stopping');
+    assert.ok(!KartPhysics.isPointOutsideArena(grove3d, ovalKart.x, ovalKart.z, KartPhysics.KART_RADIUS - 0.1), 'Oval glider stays inside oval boundary');
+    assert.ok(Math.hypot(ovalKart.vx, ovalKart.vz) > 15, 'Kart glides along curved oval wall without stopping');
 
-    const tunnelKart = KartPhysics.createKartState('tk', 'TunnelTester', 1, { x: -155, y: 0, z: 0, yaw: -Math.PI / 2 });
-    for (let i = 0; i < 45; i++) {
-      KartPhysics.stepKart(tunnelKart, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
+    // Ring road West boost pad boosts kart smoothly
+    const boostKart = KartPhysics.createKartState('tk', 'RingBoostTester', 1, { x: -138, y: 0, z: -18, yaw: Math.PI });
+    for (let i = 0; i < 25; i++) {
+      KartPhysics.stepKart(boostKart, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
     }
-    assert.strictEqual(tunnelKart.y, 0, 'Kart should drive cleanly through tunnel at y=0');
-    assert.ok(tunnelKart.x > -100, `Kart should pass through West tunnel, got x=${tunnelKart.x}`);
-    assert.ok(tunnelKart.boostTimer > 0, 'Boost pad inside West tunnel should trigger boost');
+    assert.strictEqual(boostKart.y, 0, 'Ring road keeps kart cleanly on ground');
+    assert.ok(boostKart.boostTimer > 0, 'Ring road boost pad should trigger boost');
 
-    const jumpKart = KartPhysics.createKartState('jk', 'JumpTester', 2, { x: 0, y: 0, z: -64, yaw: Math.PI });
+    const jumpKart = KartPhysics.createKartState('jk', 'JumpTester', 2, { x: 0, y: 0, z: -71, yaw: Math.PI });
     let jumped = false;
     for (let i = 0; i < 15; i++) {
       const ev = KartPhysics.stepKart(jumpKart, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
@@ -304,10 +305,52 @@ async function runTests() {
     }
     assert.ok(jumped && jumpKart.y > 5, `Jump pad should launch kart vertically, got y=${jumpKart.y}`);
 
-    const wallKart = KartPhysics.createKartState('wk', 'WallTester', 3, { x: -108, y: 0, z: -22, yaw: 0 });
-    KartPhysics.stepKart(wallKart, { throttle: 0, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
-    assert.ok(wallKart.z >= -14.5, `Solid plateau wall should push kart out to tunnel lane, got z=${wallKart.z}`);
-    console.log('PASS: 3D kart physics & Emerald Sunburst curved skate-park geometry, low-speed ramps, boundary & clutter removal');
+    // Drive straight up the raised circular platform hill from the side (no vertical wall!)
+    const hillClimbKart = KartPhysics.createKartState('hk', 'HillClimbTester', 3, { x: 0, y: 0, z: -64, yaw: Math.PI });
+    let climbedTilt = false;
+    for (let i = 0; i < 60; i++) {
+      KartPhysics.stepKart(hillClimbKart, { throttle: 0.75, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
+      if (hillClimbKart.pitch > 0.15) climbedTilt = true;
+    }
+    assert.ok(hillClimbKart.y >= 7.0 && climbedTilt, `Circular plateau hill lets kart drive smoothly to top y=${hillClimbKart.y}`);
+
+    // Drive up West ramp from BOTTOM at LOW speed and HIGH speed without bouncing/sticking
+    const lowBottom = KartPhysics.createKartState('lb', 'LowBottom', 0, { x: -90, y: 0, z: 0, yaw: -Math.PI / 2 });
+    for (let i = 0; i < 85; i++) {
+      KartPhysics.stepKart(lowBottom, { throttle: 0.5, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
+    }
+    assert.ok(lowBottom.y >= 7.0 && lowBottom.x > -42, `Low-speed bottom climb reaches plaza top y=${lowBottom.y.toFixed(2)}`);
+
+    const highBottom = KartPhysics.createKartState('hb', 'HighBottom', 0, { x: -102, y: 0, z: 0, yaw: -Math.PI / 2 });
+    highBottom.boostTimer = 2.0;
+    let highAirTicks = 0;
+    for (let i = 0; i < 42; i++) {
+      KartPhysics.stepKart(highBottom, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
+      if (!highBottom.grounded) highAirTicks += 1;
+    }
+    assert.ok(highBottom.y >= 7.0 && highAirTicks <= 2, `High-speed climb hugs ramp crest smoothly, y=${highBottom.y.toFixed(2)} air=${highAirTicks}`);
+
+    // Drive up West ramp from LEFT side (z < -14) and RIGHT side (z > 14) smoothly
+    const leftSideKart = KartPhysics.createKartState('ls', 'LeftSide', 1, { x: -52, y: 0, z: -34, yaw: Math.PI });
+    let leftRollSeen = false;
+    for (let i = 0; i < 40; i++) {
+      KartPhysics.stepKart(leftSideKart, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
+      if (Math.abs(leftSideKart.roll) > 0.08) leftRollSeen = true;
+    }
+    assert.ok(leftSideKart.y >= 4.0 && leftRollSeen, `Left-side ramp slope lets kart drive smoothly up y=${leftSideKart.y.toFixed(2)}`);
+
+    const rightSideKart = KartPhysics.createKartState('rs', 'RightSide', 2, { x: -52, y: 0, z: 34, yaw: 0 });
+    let rightRollSeen = false;
+    for (let i = 0; i < 40; i++) {
+      KartPhysics.stepKart(rightSideKart, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
+      if (Math.abs(rightSideKart.roll) > 0.08) rightRollSeen = true;
+    }
+    assert.ok(rightSideKart.y >= 4.0 && rightRollSeen, `Right-side ramp slope lets kart drive smoothly up y=${rightSideKart.y.toFixed(2)}`);
+
+    const totemKart = KartPhysics.createKartState('tk2', 'LandmarkTester', 3, { x: 0, y: 7.5, z: -5, yaw: 0 });
+    KartPhysics.stepKart(totemKart, { throttle: 0, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
+    assert.ok(totemKart.z <= -9.2, `Central landmark should push kart smoothly outside r=7.5, got z=${totemKart.z}`);
+    console.log('PASS: 3D kart physics, sloped ramp wings (bottom/left/right low & high speed), circular hill slopes & landmark');
 
     // 10. Phase 3 Combat: Mystery Box pickups, 6 weapons, explosions, shield & 3s respawn
     const cSim = new GameSimulation([
@@ -341,11 +384,12 @@ async function runTests() {
     ], null, 3, 'grove', { fillBots: false });
     const b1p = bagSim.players.get('b1');
     const b2p = bagSim.players.get('b2');
-    const bag0 = bagSim.boxes[0];
+    const bag0 = bagSim.boxes.find((b) => !b.isTrap) || bagSim.boxes[0];
+    bag0.isTrap = false;
     const oldSpot = { x: bag0.x, y: bag0.y, z: bag0.z };
 
     // Player already holding a weapon drives right through without collecting
-    b1p.weaponId = 'boost';
+    b1p.weaponId = 'disco';
     b1p.weaponAmmo = 1;
     b1p.x = bag0.x; b1p.y = bag0.y; b1p.z = bag0.z;
     bagSim.step(1 / 30);
@@ -371,7 +415,8 @@ async function runTests() {
     // Also collect a second bag 1s later to verify independent timers + total active <= 8
     for (let t = 0; t < 30; t++) bagSim.step(1 / 30);
     const otherUnarmed = b1p.weaponId ? b2p : b1p;
-    const bag1 = bagSim.boxes[0];
+    const bag1 = bagSim.boxes.find((b) => !b.isTrap) || bagSim.boxes[0];
+    bag1.isTrap = false;
     otherUnarmed.x = bag1.x; otherUnarmed.y = bag1.y; otherUnarmed.z = bag1.z;
     bagSim.step(1 / 30);
     assert.strictEqual(bagSim.boxes.length, 6);
@@ -386,70 +431,119 @@ async function runTests() {
     const reusedExact = bagSim.boxes.some((b) => Math.hypot(b.x - oldSpot.x, b.z - oldSpot.z) < 12);
     assert.ok(!reusedExact, 'Replacement bag should not reuse the spot just collected');
 
-    // Shield absorbs hit
-    c2p.weaponId = 'shield';
-    c2p.weaponAmmo = 1;
-    c2p.fireCooldown = 0;
-    c2p.equipLockTimer = 0;
-    cSim.triggerPlayerAttack('c2');
-    assert.ok(c2p.shieldTimer > 0 && c2p.shieldHp === 2, 'Leaf Dome shield activates with 2 charges');
+    // Fake Weapon Bag (Trap Bag): spawn rules, no adjacent traps, 25 dmg (min 1 HP), <30 HP / shield / spawnInvuln fairness, ~50% bots
+    const trapSim = new GameSimulation([
+      { id: 't1', name: 'TrapVictim', colorIndex: 0, connected: true },
+      { id: 't2', name: 'FairVictim', colorIndex: 1, connected: true }
+    ], null, 3, 'grove', { fillBots: true });
+    const trapsInit = trapSim.boxes.filter((b) => b.isTrap);
+    assert.ok(trapsInit.length >= 1, 'Initial 8 bags include at least 1 trap bag');
+    for (let i = 0; i < trapsInit.length; i++) {
+      for (let j = i + 1; j < trapsInit.length; j++) {
+        const td = Math.hypot(trapsInit[i].x - trapsInit[j].x, trapsInit[i].z - trapsInit[j].z);
+        assert.ok(td >= config.TRAP_BAG_MIN_GAP, `Two trap bags must not spawn next to each other, got ${td.toFixed(1)}`);
+      }
+    }
+    const trapSnap = trapSim.buildSnapshot(true);
+    assert.ok(trapSnap.bx.some((entry) => entry[4] === 1), 'Snapshot bag tuple includes isTrap=1 flag');
 
-    c1p.x = 0; c1p.y = 0; c1p.z = 30; c1p.yaw = 0; // facing North (-Z)
-    c2p.x = 0; c2p.y = 0; c2p.z = 12; c2p.yaw = 0;
-    c1p.weaponId = 'rocket';
-    c1p.weaponAmmo = 1;
-    c1p.fireCooldown = 0;
-    c1p.equipLockTimer = 0;
-    cSim.triggerPlayerAttack('c1');
-    for (let t = 0; t < 20; t++) cSim.step(1 / 30);
-    assert.strictEqual(c2p.hp, 100, 'Shield should absorb rocket splash without HP loss');
-    assert.strictEqual(c2p.shieldHp, 1, 'Shield charge should decrement by 1');
+    const t1p = trapSim.players.get('t1');
+    const t2p = trapSim.players.get('t2');
+    t1p.spawnInvuln = 0; t1p.shieldTimer = 0; t1p.shieldHp = 0; t1p.hp = 100; t1p.weaponId = null;
+    const tr0 = trapsInit[0];
+    t1p.x = tr0.x; t1p.y = tr0.y; t1p.z = tr0.z;
+    trapSim.step(1 / 30);
+    assert.strictEqual(t1p.hp, 100 - config.TRAP_BAG_DAMAGE, 'Trap deals 25 dmg to unprotected 100 HP player');
+    assert.strictEqual(t1p.weaponId, null, 'Trap leaves weapon slot empty');
+    assert.ok(t1p.vy >= 9, 'Trap knocks victim kart back/upward');
+    const trapEv = trapSim.buildSnapshot(true).ev.find((e) => e[0] === 'trap' && e[1] === 't1');
+    assert.ok(trapEv && trapEv[5] === 25, 'Trap emits trap event with dmg=25');
+    assert.strictEqual(trapSim.pendingBagSpawns.length, 1, 'Collected trap schedules 3-5s replacement respawn');
 
-    // Kill victim with Melon Bomb & Rocket -> triggers 3.0s respawn, then respawns with 100 HP
-    c2p.shieldTimer = 0;
-    c2p.shieldHp = 0;
-    c2p.spawnInvuln = 0;
-    c2p.hp = 50;
-    c2p.x = 0; c2p.y = 0; c2p.z = 12; c2p.vx = 0; c2p.vz = 0;
-    c1p.x = 0; c1p.y = 0; c1p.z = 22; c1p.yaw = 0; c1p.vx = 0; c1p.vz = 0;
-    c1p.weaponId = 'rocket'; c1p.weaponAmmo = 1; c1p.fireCooldown = 0; c1p.equipLockTimer = 0;
+    // Low HP (<30), Shield, SpawnInvuln take 0 trap damage; 31 HP clamps to 6 HP (and never < 1 HP)
+    const injectTrap = (hp, si, sh) => {
+      const fId = 900 + Math.floor(Math.random() * 999);
+      trapSim.boxes.push({ id: fId, x: -42, y: 0, z: 86, isTrap: true });
+      t2p.hp = hp; t2p.spawnInvuln = si; t2p.shieldTimer = sh ? 3 : 0; t2p.shieldHp = sh ? 25 : 0;
+      t2p.weaponId = null; t2p.x = -42; t2p.y = 0; t2p.z = 86;
+      trapSim.step(1 / 30);
+      return t2p.hp;
+    };
+    assert.strictEqual(injectTrap(25, 0, false), 25, 'Under 30 HP takes 0 trap damage (funny effect only)');
+    assert.strictEqual(injectTrap(100, 2.0, false), 100, 'Spawn protection takes 0 trap damage');
+    assert.strictEqual(injectTrap(100, 0, true), 100, 'Active shield takes 0 trap damage');
+    assert.strictEqual(injectTrap(31, 0, false), 6, '31 HP takes 25 dmg down to 6 HP');
+
+    let fellCount = 0;
+    for (let bi = 1; bi <= 100; bi++) {
+      if (trapSim.botFallsForTrap('bot_1', bi)) fellCount += 1;
+    }
+    assert.ok(fellCount >= 32 && fellCount <= 68, `Bots collect traps ~50% of the time, got ${fellCount}/100`);
+    console.log('PASS: Fake Weapon Bag (Trap Bag) ratio, spacing, 25 dmg, fairness & ~50% bot rate');
+
+    // 3s spawn protection blocks damage; lock-on populates when weapon ready
+    const invulnSim = new GameSimulation([
+      { id: 'i1', name: 'Atk', colorIndex: 0, connected: true },
+      { id: 'i2', name: 'Def', colorIndex: 1, connected: true }
+    ], null, 3, 'grove', { fillBots: false });
+    const i2p = invulnSim.players.get('i2');
+    assert.ok(i2p.spawnInvuln >= 2.9, `Initial spawn protection should be 3s, got ${i2p.spawnInvuln}`);
+    invulnSim.applyDamage(i2p, 100, 'i1', 5, 10, 0);
+    assert.strictEqual(i2p.hp, 100, '3s spawn protection blocks incoming damage');
+
+    // Gentle auto-aim lock-on + 2-hit KO (50 dmg each) + Freeze Bubble + Boxing Glove + Bee Swarm + Thunder Cloud + Disco Bomb + 1-hit Mega Hammer
+    c1p.x = -40; c1p.y = 0; c1p.z = 88; c1p.yaw = Math.PI / 2; // facing sideways on open ring road (clear of pads)
+    c2p.x = -40; c2p.y = 0; c2p.z = 72; c2p.yaw = 0; c2p.vx = 0; c2p.vy = 0; c2p.vz = 0;
+    c1p.weaponId = 'glove'; c1p.weaponAmmo = 1; c1p.fireCooldown = 0; c1p.equipLockTimer = 0;
+    cSim.step(1 / 30);
+    assert.strictEqual(c1p.lockTargetId, 'c2', 'Weapon lock-on targets rival kart');
     cSim.triggerPlayerAttack('c1');
-    for (let t = 0; t < 15; t++) cSim.step(1 / 30);
-    assert.ok(c2p.respawnTimer > 2.0, `Fatal hit should trigger ~3s respawn timer, got ${c2p.respawnTimer}`);
+    for (let t = 0; t < 18; t++) cSim.step(1 / 30);
+    assert.strictEqual(c2p.hp, 50, 'Giant Boxing Glove deals 50 HP (1st of 2 hits)');
+    assert.ok(Math.hypot(c2p.vx, c2p.vz) > 15 || c2p.y > 0.5, 'Giant Boxing Glove punches victim flying');
+
+    // Second clean hit (Freeze Bubble -> traps + destroys 50 HP kart, or Freeze first on 100 HP)
+    c2p.hp = 100; c2p.x = -40; c2p.y = 0; c2p.z = 72; c2p.vx = 0; c2p.vy = 0; c2p.vz = 0;
+    c1p.x = -40; c1p.y = 0; c1p.z = 88; c1p.yaw = 0; c1p.vx = 0; c1p.vy = 0; c1p.vz = 0;
+    c1p.weaponId = 'freeze'; c1p.weaponAmmo = 1; c1p.fireCooldown = 0; c1p.equipLockTimer = 0;
+    cSim.triggerPlayerAttack('c1');
+    for (let t = 0; t < 18; t++) cSim.step(1 / 30);
+    assert.strictEqual(c2p.hp, 50, 'Freeze Bubble deals 50 HP');
+    assert.ok(c2p.freezeTimer > 1.0, `Freeze Bubble traps victim briefly, got freezeTimer=${c2p.freezeTimer}`);
+
+    // Second hit with Bee Swarm destroys 50 HP kart -> 3s respawn -> 3s spawnInvuln on respawn
+    c1p.weaponId = 'bees'; c1p.weaponAmmo = 1; c1p.fireCooldown = 0; c1p.equipLockTimer = 0;
+    cSim.triggerPlayerAttack('c1');
+    for (let t = 0; t < 40; t++) cSim.step(1 / 30);
+    assert.ok(c2p.respawnTimer > 1.8, `2nd clean hit destroys kart & triggers 3s respawn, got ${c2p.respawnTimer}`);
     assert.strictEqual(c1p.kills, 1, 'Attacker kill count should increment');
     assert.strictEqual(c2p.deaths, 1, 'Victim death count should increment');
 
-    for (let t = 0; t < 95; t++) cSim.step(1 / 30); // +3.16s -> respawns
-    assert.strictEqual(c2p.respawnTimer, 0, 'Kart should respawn after 3 seconds');
+    for (let t = 0; t < 95; t++) cSim.step(1 / 30);
+    assert.strictEqual(c2p.respawnTimer, 0, 'Kart respawns after 3 seconds');
     assert.strictEqual(c2p.hp, 100, 'Respawned kart restores 100 HP');
+    assert.ok(c2p.spawnInvuln >= 1.0, 'Respawn grants 3s spawn protection');
 
-    // Machine Gun (12 ammo), Spore Mine (arms & detonates), Melon Bomb (lobs & bounces), Nitro Surge (boost)
-    c1p.weaponId = 'mg'; c1p.weaponAmmo = 12; c1p.fireCooldown = 0;
+    // Mega Hammer smashes close enemy in ONE hit (100 dmg), Thunder Cloud zaps target, Disco Bomb bounces
+    c2p.spawnInvuln = 0; c2p.hp = 100;
+    c2p.x = -40; c2p.y = 0; c2p.z = 74; c2p.vx = 0; c2p.vy = 0; c2p.vz = 0;
+    c1p.x = -40; c1p.y = 0; c1p.z = 86; c1p.vx = 0; c1p.vy = 0; c1p.vz = 0;
+    c1p.weaponId = 'hammer'; c1p.weaponAmmo = 1; c1p.fireCooldown = 0; c1p.equipLockTimer = 0;
     cSim.triggerPlayerAttack('c1');
-    assert.strictEqual(c1p.weaponAmmo, 11);
-    assert.ok(cSim.projectiles.some((p) => p.kind === 'mg'));
+    assert.ok(c2p.respawnTimer > 2.5 && c2p.hp === 0, 'Mega Hammer destroys full-HP kart in ONE hit');
 
-    cSim.mines = [];
-    c1p.weaponId = 'mine'; c1p.weaponAmmo = 2; c1p.fireCooldown = 0;
+    // Thunder Cloud + Bouncy Disco Bomb spawn & active homing check
+    c2p.respawnTimer = 0; c2p.hp = 100; c2p.spawnInvuln = 0; c2p.x = -40; c2p.y = 0; c2p.z = 72; c2p.vx = 0; c2p.vy = 0; c2p.vz = 0;
+    c1p.weaponId = 'cloud'; c1p.weaponAmmo = 1; c1p.fireCooldown = 0;
     cSim.triggerPlayerAttack('c1');
-    const mine = cSim.mines.find((m) => m.ownerId === 'c1');
-    assert.ok(mine, 'Spore Mine should spawn for c1');
-    mine.armTimer = 0;
-    c2p.spawnInvuln = 0;
-    c2p.x = mine.x; c2p.y = mine.y; c2p.z = mine.z;
-    const minesBefore = cSim.mines.length;
-    cSim.step(1 / 30);
-    assert.ok(!cSim.mines.includes(mine) && cSim.mines.length < minesBefore, 'Armed mine should detonate when rival drives over');
-    assert.ok(c2p.hp < 100, 'Mine explosion damages rival');
+    assert.ok(cSim.projectiles.some((p) => p.kind === 'cloud'), 'Thunder Cloud spawns hovering target');
+    for (let t = 0; t < 45; t++) cSim.step(1 / 30);
+    assert.strictEqual(c2p.hp, 50, 'Thunder Cloud zaps target for 50 HP');
 
-    c1p.weaponId = 'bomb'; c1p.weaponAmmo = 1; c1p.fireCooldown = 0;
+    c1p.weaponId = 'disco'; c1p.weaponAmmo = 1; c1p.fireCooldown = 0;
     cSim.triggerPlayerAttack('c1');
-    assert.ok(cSim.projectiles.some((p) => p.kind === 'bomb'));
-
-    c1p.weaponId = 'boost'; c1p.weaponAmmo = 2; c1p.fireCooldown = 0;
-    cSim.triggerPlayerAttack('c1');
-    assert.ok(c1p.boostTimer >= 2.0, 'Nitro Surge activates boost');
-    console.log('PASS: Phase 3 combat (mystery boxes, all 6 weapons, shield, explosions & 3s respawn)');
+    assert.ok(cSim.projectiles.some((p) => p.kind === 'disco'), 'Bouncy Disco Bomb launches cleanly');
+    console.log('PASS: Phase 2 weapons (Disco Bomb, Bee Swarm, Boxing Glove, Thunder Cloud, Freeze Bubble, Mega Hammer, auto-aim, lock-on & 3s spawn protection)');
 
     // 11. Phase 4 AI Kart Bots & FFA Scoring / Results Ranking (Solo Mode opt-in)
     const botSim = new GameSimulation([
@@ -464,12 +558,16 @@ async function runTests() {
     assert.ok(movedCount >= 3, `AI bots should actively drive across arena, moved=${movedCount}`);
     console.log('PASS: Phase 4 AI bots fill empty slots and navigate arena autonomously');
 
-    // 12. Phase 5: All 6 3D Maps, X-Ramps, Heal Springs, Acid/Lava Hazards & Portals
+    // 12. Phase 4 Round Maps: All 6 oval arenas (zero clutter, center landmark, skate ramps) + portals/heals/hazards
     const expectedMapIds = ['grove', 'ruins', 'maze', 'swamp', 'cyber', 'volcano'];
     for (let i = 0; i < expectedMapIds.length; i++) {
       const mid = expectedMapIds[i];
       const mapDef = KartPhysics.getMap(mid);
       assert.strictEqual(mapDef.id, mid, `getMap should resolve ${mid}`);
+      assert.strictEqual(mapDef.shape, 'oval', `${mid} must be a smooth oval/round arena`);
+      assert.ok(mapDef.solids.some((s) => s.kind === 'landmark'), `${mid} must have a center landmark`);
+      assert.ok(!mapDef.solids.some((s) => s.kind === 'pillar' || s.kind === 'block'), `${mid} must have zero pillar/block clutter`);
+      assert.ok(mapDef.ramps.every((r) => r.curve === 'skate'), `${mid} ramps must be smooth skate-park curves`);
       const mws = await connectClient(TEST_PORT, `10.1.0.${i + 1}`);
       mws.send(JSON.stringify({ type: 'create_room', name: `Mapper${i}`, mapId: mid, durationMin: 3 }));
       const joined = await mws.waitFor((m) => m.type === 'joined');
@@ -479,46 +577,46 @@ async function runTests() {
       mws.close();
     }
 
-    // ruins x+ ramp (x: -152 -> -110 climbs y: 0 -> 10) & heal zone (-132, 0)
+    // ruins z+ skate ramp (z: -84 -> -40 climbs y: 0 -> 8.0) & heal zone (-116, 0)
     const ruinsSim = new GameSimulation([{ id: 'r1', name: 'Ruins1', colorIndex: 0, connected: true }], null, 3, 'ruins');
     const r1 = ruinsSim.players.get('r1');
-    r1.x = -148; r1.z = -64; r1.y = 0; r1.yaw = -Math.PI / 2; // facing +X
-    r1.speed = 46; r1.vx = 46; r1.vz = 0; r1.grounded = true;
+    r1.x = 0; r1.z = -80; r1.y = 0; r1.yaw = Math.PI; // facing +Z south up ramp
+    r1.speed = 46; r1.vx = 0; r1.vz = 46; r1.grounded = true;
     for (let t = 0; t < 26; t++) ruinsSim.step(1 / 30);
-    assert.ok(r1.y > 4, `Driving east on ruins x+ ramp should climb height, got y=${r1.y.toFixed(2)}`);
+    assert.ok(r1.y > 3.5, `Driving south on ruins z+ skate ramp should climb height, got y=${r1.y.toFixed(2)}`);
 
-    r1.x = -132; r1.y = 0; r1.z = 0; r1.vx = 0; r1.vz = 0; r1.speed = 0; r1.hp = 60;
+    r1.x = -116; r1.y = 0; r1.z = 0; r1.vx = 0; r1.vz = 0; r1.speed = 0; r1.hp = 60;
     for (let t = 0; t < 35; t++) ruinsSim.step(1 / 30);
     assert.ok(r1.hp >= 69, `Heal oasis should restore HP over time, got hp=${r1.hp}`);
 
-    // maze portal (-156, 0 -> +146, 0)
+    // maze portal (-146, 0 -> +132, 0)
     const mazeSim = new GameSimulation([{ id: 'm1', name: 'Maze1', colorIndex: 0, connected: true }], null, 3, 'maze');
     const m1 = mazeSim.players.get('m1');
-    m1.x = -156; m1.y = 0; m1.z = 0; m1.portalCooldown = 0;
+    m1.x = -146; m1.y = 0; m1.z = 0; m1.portalCooldown = 0;
     mazeSim.step(1 / 30);
-    assert.ok(m1.x > 130 && m1.portalCooldown > 2.0, `Maze portal should teleport across arena, got x=${m1.x}`);
+    assert.ok(m1.x > 120 && m1.portalCooldown > 2.0, `Maze portal should teleport across arena, got x=${m1.x}`);
 
-    // swamp acid hazard (-46, -66): damage + slow
+    // swamp acid hazard (-64, -58): damage + slow
     const swampSim = new GameSimulation([{ id: 's1', name: 'Swamp1', colorIndex: 0, connected: true }], null, 3, 'swamp');
     const s1 = swampSim.players.get('s1');
-    s1.spawnInvuln = 0; s1.x = -46; s1.y = 0; s1.z = -66;
+    s1.spawnInvuln = 0; s1.x = -64; s1.y = 0; s1.z = -58;
     swampSim.step(1 / 30);
     assert.ok(s1.hp < 100 && s1.hazardSlowTimer > 0, `Acid pool should deal damage and apply slow, hp=${s1.hp} slow=${s1.hazardSlowTimer}`);
 
-    // cyber portal (0, -98 -> 0, +88)
+    // cyber portal (0, -102 -> 0, +88)
     const cyberSim = new GameSimulation([{ id: 'y1', name: 'Cyber1', colorIndex: 0, connected: true }], null, 3, 'cyber');
     const y1 = cyberSim.players.get('y1');
-    y1.x = 0; y1.y = 0; y1.z = -98; y1.portalCooldown = 0;
+    y1.x = 0; y1.y = 0; y1.z = -102; y1.portalCooldown = 0;
     cyberSim.step(1 / 30);
     assert.ok(y1.z > 70, `Cyber teleporter should warp across reactor, got z=${y1.z}`);
 
-    // volcano lava crater (0, 0): damage + high bounceVy
+    // volcano lava crater (-62, 62): damage + high bounceVy
     const volcSim = new GameSimulation([{ id: 'v1', name: 'Volc1', colorIndex: 0, connected: true }], null, 3, 'volcano');
     const v1 = volcSim.players.get('v1');
-    v1.spawnInvuln = 0; v1.x = 0; v1.y = 0; v1.z = 0; v1.vy = 0;
+    v1.spawnInvuln = 0; v1.x = -62; v1.y = 0; v1.z = 62; v1.vy = 0;
     volcSim.step(1 / 30);
     assert.ok(v1.hp < 100 && v1.vy > 10, `Lava crater should damage and launch kart upward, hp=${v1.hp} vy=${v1.vy}`);
-    console.log('PASS: Phase 5 all 6 3D maps, x-ramps, heal springs, acid/lava hazards & portals');
+    console.log('PASS: All 6 round oval maps, skate ramps, landmarks, zero clutter, heal springs, hazards & portals');
 
     // 13. Solo PLAY (instant 1 human + 4 bots + 3-2-1-GO countdown) & Clean Transition to Bot-Free Room
     const soloWs = await connectClient(TEST_PORT, '10.3.0.1');
@@ -546,6 +644,45 @@ async function runTests() {
     assert.strictEqual(postSoloRoomSnap.k.filter((k) => k.bo === 1).length, 0);
     soloWs.close();
     console.log('PASS: Solo PLAY (4 bots + 3-2-1-GO) & Create room after solo has 0 bots');
+
+    // 14. Security hardening checks (headers, CSWSH Origin block, XFF spoof resistance, dead pick_upgrade removed)
+    const rootRes = await httpGet(TEST_PORT, '/');
+    assert.strictEqual(rootRes.status, 200);
+    assert.strictEqual(rootRes.headers['x-powered-by'], undefined, 'X-Powered-By header disabled');
+    assert.strictEqual(rootRes.headers['x-content-type-options'], 'nosniff');
+    assert.strictEqual(rootRes.headers['x-frame-options'], 'DENY');
+    assert.strictEqual(rootRes.headers['referrer-policy'], 'no-referrer');
+    assert.ok(String(rootRes.headers['content-security-policy'] || '').includes("frame-ancestors 'none'"));
+
+    // Cross-origin WS rejected
+    await new Promise((resolve, reject) => {
+      const evilWs = new WebSocket(`ws://localhost:${TEST_PORT}`, { headers: { Origin: 'https://evil.example' } });
+      evilWs.on('unexpected-response', (_req, res) => {
+        assert.strictEqual(res.statusCode, 403);
+        resolve();
+      });
+      evilWs.on('open', () => { evilWs.close(); reject(new Error('Cross-origin WS should have been rejected')); });
+      evilWs.on('error', () => {});
+    });
+
+    // Strict server (trustProxy: false) resists X-Forwarded-For IP spoofing
+    const STRICT_PORT = 3458;
+    const strictSrv = createGameServer({ trustProxy: false });
+    await new Promise((res) => strictSrv.server.listen(STRICT_PORT, res));
+    const strictPool = [];
+    try {
+      for (let i = 0; i < 5; i++) {
+        strictPool.push(await connectClient(STRICT_PORT, `198.51.100.${i + 10}`));
+      }
+      const spoofed6 = await connectClient(STRICT_PORT, '198.51.100.99');
+      const spoofErr = await spoofed6.waitFor((m) => m.type === 'error');
+      assert.strictEqual(spoofErr.code, 'TOO_MANY_CONNECTIONS', 'Untrusted XFF header cannot bypass per-IP cap');
+      spoofed6.close();
+    } finally {
+      for (const s of strictPool) s.close();
+      strictSrv.shutdown();
+    }
+    console.log('PASS: Security headers, WS Origin validation & X-Forwarded-For spoof protection verified');
 
     console.log('\nALL VERIFICATION TESTS PASSED!');
   } finally {

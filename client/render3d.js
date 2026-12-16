@@ -97,11 +97,38 @@ function makeMapFloorTexture(map) {
       ctx.closePath();
       ctx.fill();
     }
-    ctx.strokeStyle = 'rgba(233, 249, 200, 0.22)';
-    ctx.lineWidth = 14;
-    ctx.setLineDash([28, 22]);
-    ctx.strokeRect(86, 86, 852, 852);
-    ctx.setLineDash([]);
+    if (map.shape === 'oval') {
+      // Smooth painted Ring Road track + inner/outer lane dashes + curved shortcut lanes
+      ctx.strokeStyle = 'rgba(225, 252, 180, 0.20)';
+      ctx.lineWidth = 112;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 385, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(255, 232, 130, 0.35)';
+      ctx.lineWidth = 6;
+      ctx.setLineDash([28, 22]);
+      ctx.beginPath();
+      ctx.arc(cx, cy, 385, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Curved shortcut lane guides passing North/South of central dais
+      ctx.strokeStyle = 'rgba(233, 249, 200, 0.22)';
+      ctx.lineWidth = 14;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 250, 0.35, Math.PI - 0.35);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, cy, 250, Math.PI + 0.35, Math.PI * 2 - 0.35);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else {
+      ctx.strokeStyle = 'rgba(233, 249, 200, 0.22)';
+      ctx.lineWidth = 14;
+      ctx.setLineDash([28, 22]);
+      ctx.strokeRect(86, 86, 852, 852);
+      ctx.setLineDash([]);
+    }
     for (let i = 0; i < 160; i++) {
       const gx = ((i * 197) % 980) + 22;
       const gy = ((i * 313) % 980) + 22;
@@ -110,6 +137,39 @@ function makeMapFloorTexture(map) {
       ctx.arc(gx, gy, 5 + (i % 5), 0, Math.PI * 2);
       ctx.fill();
     }
+  }
+
+  // Painted Oval Ring Road + Curved Shortcuts for all other 5 round maps too
+  if (map.shape === 'oval' && map.id !== 'grove') {
+    const laneCol = map.id === 'volcano' ? 'rgba(255, 160, 95, 0.18)'
+      : map.id === 'cyber' ? 'rgba(127, 224, 208, 0.18)'
+        : map.id === 'swamp' ? 'rgba(184, 255, 71, 0.15)'
+          : 'rgba(255, 255, 255, 0.16)';
+    const dashCol = map.trimColor || '#ffd447';
+    ctx.strokeStyle = laneCol;
+    ctx.lineWidth = 110;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 385, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.save();
+    ctx.globalAlpha = 0.42;
+    ctx.strokeStyle = dashCol;
+    ctx.lineWidth = 6;
+    ctx.setLineDash([28, 22]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, 385, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.lineWidth = 10;
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, 250, 0.35, Math.PI - 0.35);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, 250, Math.PI + 0.35, Math.PI * 2 - 0.35);
+    ctx.stroke();
+    ctx.restore();
   }
 
   const tex = new THREE.CanvasTexture(c);
@@ -150,6 +210,18 @@ function makeRampTexture() {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
+}
+
+function createOvalShape(rx, rz) {
+  const shape = new THREE.Shape();
+  shape.absellipse(0, 0, rx, rz, 0, Math.PI * 2, false, 0);
+  return shape;
+}
+
+function createOvalPath(rx, rz) {
+  const path = new THREE.Path();
+  path.absellipse(0, 0, rx, rz, 0, Math.PI * 2, true, 0);
+  return path;
 }
 
 function createRoundedRectShape(w, d, radius) {
@@ -371,6 +443,26 @@ function createKartVisual(colorIndex, name, isLocal) {
   visor.position.set(0, 1.98, -0.26);
   body.add(visor);
 
+  // Cartoon black ink outlines (inverted BackSide silhouette on key chassis & driver parts)
+  const outlineMat = new THREE.MeshBasicMaterial({ color: '#09150b', side: THREE.BackSide });
+  const outlineMeshes = [];
+  const addCartoonOutline = (srcMesh, sx = 1.07, sy = 1.12, sz = 1.06, parent = body) => {
+    const om = new THREE.Mesh(srcMesh.geometry, outlineMat);
+    om.position.copy(srcMesh.position);
+    om.rotation.copy(srcMesh.rotation);
+    om.scale.set(srcMesh.scale.x * sx, srcMesh.scale.y * sy, srcMesh.scale.z * sz);
+    om.castShadow = false;
+    om.receiveShadow = false;
+    om.userData.skipGeoDispose = true;
+    parent.add(om);
+    outlineMeshes.push(om);
+  };
+  addCartoonOutline(hull, 1.055, 1.18, 1.045);
+  addCartoonOutline(nose, 1.08, 1.18, 1.1);
+  addCartoonOutline(wing, 1.05, 1.5, 1.18);
+  addCartoonOutline(torso, 1.14, 1.08, 1.14);
+  addCartoonOutline(head, 1.13, 1.13, 1.13);
+
   // 4 Wheels (front 2 inside steer pivots)
   const wheelGeo = new THREE.CylinderGeometry(0.56, 0.56, 0.44, 12);
   wheelGeo.rotateZ(Math.PI / 2);
@@ -396,6 +488,7 @@ function createKartVisual(colorIndex, name, isLocal) {
     const rim = new THREE.Mesh(rimGeo, rimMat);
     wGroup.add(tire);
     wGroup.add(rim);
+    addCartoonOutline(tire, 1.12, 1.12, 1.12, wGroup);
 
     pivot.add(wGroup);
     root.add(pivot);
@@ -426,6 +519,40 @@ function createKartVisual(colorIndex, name, isLocal) {
   shieldMesh.visible = false;
   root.add(shieldMesh);
 
+  // Freeze Bubble trap shell
+  const freezeMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(2.95, 16, 12),
+    new THREE.MeshBasicMaterial({
+      color: '#7ef9ff',
+      transparent: true,
+      opacity: 0.52,
+      depthWrite: false
+    })
+  );
+  freezeMesh.position.set(0, 1.3, 0);
+  freezeMesh.visible = false;
+  root.add(freezeMesh);
+
+  // Target Lock-On Ring (visible when local player locks onto this kart)
+  const lockRing = new THREE.Mesh(
+    new THREE.RingGeometry(2.9, 3.65, 24),
+    new THREE.MeshBasicMaterial({ color: '#ffd447', side: THREE.DoubleSide, transparent: true, opacity: 0.92, depthWrite: false })
+  );
+  lockRing.rotation.x = -Math.PI / 2;
+  lockRing.position.y = 0.22;
+  lockRing.visible = false;
+  root.add(lockRing);
+
+  // Incoming Danger Warning Ring (visible around local kart when targeted)
+  const warnRing = new THREE.Mesh(
+    new THREE.RingGeometry(3.2, 4.1, 24),
+    new THREE.MeshBasicMaterial({ color: '#ff3d5c', side: THREE.DoubleSide, transparent: true, opacity: 0.88, depthWrite: false })
+  );
+  warnRing.rotation.x = -Math.PI / 2;
+  warnRing.position.y = 0.24;
+  warnRing.visible = false;
+  root.add(warnRing);
+
   // Overhead nameplate for remote racers
   let nameplate = null;
   if (!isLocal && name) {
@@ -436,14 +563,76 @@ function createKartVisual(colorIndex, name, isLocal) {
   return {
     root,
     body,
+    bodyMat,
+    darkMat,
+    trimMat,
     steerWheel,
     wheelMeshes,
     frontPivots,
     flameCones,
+    outlineMeshes,
     shadowDisc,
     shieldMesh,
-    nameplate
+    freezeMesh,
+    lockRing,
+    warnRing,
+    nameplate,
+    squashY: 1,
+    squashVel: 0,
+    stretchZ: 1,
+    redFlashTimer: 0,
+    wasGrounded: true,
+    wasBoosting: false
   };
+}
+
+function makeComicBurstTexture(text, innerColor, outerColor) {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  const cx = 256;
+  const cy = 128;
+
+  // Starburst spiky cartoon polygon
+  const spikes = 16;
+  ctx.beginPath();
+  for (let i = 0; i < spikes * 2; i++) {
+    const ang = (i / (spikes * 2)) * Math.PI * 2;
+    const rx = i % 2 === 0 ? 236 : 158;
+    const ry = i % 2 === 0 ? 114 : 72;
+    const px = cx + Math.cos(ang) * rx;
+    const py = cy + Math.sin(ang) * ry;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+
+  const grad = ctx.createRadialGradient(cx, cy, 18, cx, cy, 220);
+  grad.addColorStop(0, innerColor);
+  grad.addColorStop(1, outerColor);
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.lineWidth = 12;
+  ctx.strokeStyle = '#09150b';
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+
+  // Comic bold text with heavy black outline + drop shadow
+  ctx.font = "900 84px 'Fredoka', 'Arial Black', Impact, sans-serif";
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#09150b';
+  ctx.fillText(text, cx + 5, cy + 7);
+  ctx.lineWidth = 14;
+  ctx.strokeStyle = '#09150b';
+  ctx.strokeText(text, cx, cy);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(text, cx, cy);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 export class KartRenderer3D {
@@ -483,10 +672,12 @@ export class KartRenderer3D {
     this.bagDropIds = new Set();
     this.boxStates = [];
     this.kartVisuals = new Map();
+    this.lastKartPos = new Map();
     this.projMeshes = new Map();
     this.mineMeshes = new Map();
     this.pickupJumpBags = [];
     this.stashAssets = null;
+    this.driftStampTimer = 0;
 
     // Instanced particle object pool (1 draw call total, zero GC)
     this.particleCapacity = 96;
@@ -500,6 +691,58 @@ export class KartRenderer3D {
     this.particleDummy = new THREE.Object3D();
     this.particleColorTmp = new THREE.Color();
     this.particles = [];
+
+    // Pooled Instanced Drift Ribbon Trails (1 draw call total, zero GC)
+    this.driftTrailCapacity = 128;
+    this.driftTrailGeo = new THREE.PlaneGeometry(0.56, 1.45);
+    this.driftTrailGeo.rotateX(-Math.PI / 2);
+    this.driftTrailMat = new THREE.MeshBasicMaterial({
+      color: '#ffffff',
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false
+    });
+    this.driftTrailInstanced = new THREE.InstancedMesh(this.driftTrailGeo, this.driftTrailMat, this.driftTrailCapacity);
+    this.driftTrailInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.driftTrailInstanced.frustumCulled = false;
+    this.driftTrailInstanced.count = 0;
+    this.scene.add(this.driftTrailInstanced);
+    this.driftTrails = [];
+
+    // Pooled Instanced KO Confetti Burst (1 draw call total, zero GC)
+    this.confettiCapacity = 144;
+    this.confettiGeo = new THREE.PlaneGeometry(0.68, 0.38);
+    this.confettiMat = new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide });
+    this.confettiInstanced = new THREE.InstancedMesh(this.confettiGeo, this.confettiMat, this.confettiCapacity);
+    this.confettiInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.confettiInstanced.frustumCulled = false;
+    this.confettiInstanced.count = 0;
+    this.scene.add(this.confettiInstanced);
+    this.confetti = [];
+
+    // Pre-baked Comic Word Popups ("BOOM!", "ZAP!", "SMASH!", "POW!", "FREEZE!", "GOTCHA!") in a fixed 8-sprite pool
+    this.comicTextures = {
+      BOOM: makeComicBurstTexture('BOOM!', '#fff176', '#ff5722'),
+      ZAP: makeComicBurstTexture('ZAP!', '#e0ffff', '#00bcd4'),
+      SMASH: makeComicBurstTexture('SMASH!', '#ffe066', '#ff8a3d'),
+      POW: makeComicBurstTexture('POW!', '#ffd6e0', '#ff3b5c'),
+      FREEZE: makeComicBurstTexture('FREEZE!', '#ffffff', '#38bdf8'),
+      GOTCHA: makeComicBurstTexture('GOTCHA!', '#ffd447', '#ff3d7f')
+    };
+    this.comicPopupPool = [];
+    for (let i = 0; i < 8; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: this.comicTextures.BOOM,
+        transparent: true,
+        depthWrite: false,
+        depthTest: false
+      });
+      const spr = new THREE.Sprite(mat);
+      spr.visible = false;
+      spr.renderOrder = 10;
+      this.scene.add(spr);
+      this.comicPopupPool.push({ sprite: spr, active: false, life: 0, maxLife: 0.85, baseScale: 8.5, yStart: 0 });
+    }
 
     // Pre-allocated explosion mesh pool (zero per-hit geometry/material allocation)
     this.expCoreGeo = new THREE.SphereGeometry(1, 10, 8);
@@ -579,7 +822,7 @@ export class KartRenderer3D {
     if (!obj) return;
     obj.traverse((child) => {
       if (child.userData && child.userData.sharedStash) return;
-      if (child.geometry && (!child.geometry.userData || !child.geometry.userData._shared)) {
+      if (child.geometry && !(child.userData && child.userData.skipGeoDispose) && (!child.geometry.userData || !child.geometry.userData._shared)) {
         child.geometry.dispose();
       }
       if (child.material) {
@@ -630,12 +873,21 @@ export class KartRenderer3D {
       roughness: 0.92,
       metalness: 0.02
     });
-    const floorMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(map.halfW * 2, map.halfD * 2),
-      floorMat
-    );
-    floorMesh.rotation.x = -Math.PI / 2;
-    floorMesh.receiveShadow = true;
+    const floorMesh = map.shape === 'oval'
+      ? (() => {
+        const g = new THREE.CircleGeometry(1, 56);
+        g.rotateX(-Math.PI / 2);
+        const m = new THREE.Mesh(g, floorMat);
+        m.scale.set(map.halfW, 1, map.halfD);
+        m.receiveShadow = true;
+        return m;
+      })()
+      : (() => {
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(map.halfW * 2, map.halfD * 2), floorMat);
+        m.rotation.x = -Math.PI / 2;
+        m.receiveShadow = true;
+        return m;
+      })();
     this.worldGroup.add(floorMesh);
 
     // Outer lawn/terrain skirt beyond boundary walls
@@ -647,13 +899,40 @@ export class KartRenderer3D {
     outerFloor.position.y = -0.15;
     this.worldGroup.add(outerFloor);
 
-    // Outer Stadium Barrier Walls (smooth curved bowl corners if cornerRadius > 0)
+    // Outer Stadium Barrier Walls (smooth oval bowl, rounded corners, or flat walls)
     const wallH = 7;
     const wallT = 4;
     const barrierMat = new THREE.MeshStandardMaterial({ color: map.wallColor, roughness: 0.72 });
     const trimMat = new THREE.MeshStandardMaterial({ color: map.trimColor, roughness: 0.42 });
 
-    if ((map.cornerRadius || 0) > 0) {
+    if (map.shape === 'oval') {
+      const outerShape = createOvalShape(map.halfW + wallT, map.halfD + wallT);
+      outerShape.holes.push(createOvalPath(map.halfW, map.halfD));
+      const wallGeo = new THREE.ExtrudeGeometry(outerShape, {
+        depth: wallH,
+        bevelEnabled: false,
+        curveSegments: 48
+      });
+      wallGeo.rotateX(-Math.PI / 2);
+      const wallMesh = new THREE.Mesh(wallGeo, barrierMat);
+      wallMesh.receiveShadow = true;
+      this.worldGroup.add(wallMesh);
+
+      const capOuter = createOvalShape(map.halfW + wallT + 0.4, map.halfD + wallT + 0.4);
+      capOuter.holes.push(createOvalPath(map.halfW - 0.35, map.halfD - 0.35));
+      const capGeo = new THREE.ExtrudeGeometry(capOuter, {
+        depth: 0.9,
+        bevelEnabled: true,
+        bevelThickness: 0.2,
+        bevelSize: 0.2,
+        bevelSegments: 2,
+        curveSegments: 48
+      });
+      capGeo.rotateX(-Math.PI / 2);
+      const capMesh = new THREE.Mesh(capGeo, trimMat);
+      capMesh.position.y = wallH - 0.1;
+      this.worldGroup.add(capMesh);
+    } else if ((map.cornerRadius || 0) > 0) {
       const cr = map.cornerRadius;
       const outerShape = createRoundedRectShape(map.halfW * 2 + wallT * 2, map.halfD * 2 + wallT * 2, cr + wallT);
       outerShape.holes.push(createRoundedRectPath(map.halfW * 2, map.halfD * 2, cr));
@@ -706,11 +985,18 @@ export class KartRenderer3D {
         : map.id === 'cyber' ? '#145248'
           : map.id === 'volcano' ? '#5e383b'
             : '#569c65');
+    const hillSlopeCol = map.id === 'grove' ? '#4ec94f'
+      : map.id === 'maze' ? '#43a845'
+        : map.id === 'swamp' ? '#417a3c'
+          : map.id === 'ruins' ? '#bfa258'
+            : map.id === 'cyber' ? '#137866'
+              : '#61383c';
     const bridgeCol = map.bridgeColor || (map.id === 'cyber' ? '#18695b'
       : map.id === 'volcano' ? '#734448'
         : map.id === 'ruins' ? '#c2ab6d'
           : '#a87d47');
     const plateauSideMat = new THREE.MeshStandardMaterial({ color: plateauSideCol, roughness: 0.78 });
+    const plateauSlopeMat = new THREE.MeshStandardMaterial({ color: hillSlopeCol, roughness: 0.84, side: THREE.DoubleSide });
     const deckTopMat = new THREE.MeshStandardMaterial({ color: map.deckColor, roughness: 0.68 });
     const bridgeMat = new THREE.MeshStandardMaterial({ color: bridgeCol, roughness: 0.68 });
     const railMat = new THREE.MeshStandardMaterial({ color: '#edfcd9', roughness: 0.45 });
@@ -718,6 +1004,107 @@ export class KartRenderer3D {
     const crateMat = new THREE.MeshStandardMaterial({ color: map.id === 'maze' ? '#256b2e' : map.id === 'volcano' ? '#3d2a2d' : '#d98a38', roughness: 0.65 });
 
     for (const s of map.solids) {
+      if (s.shape === 'circle') {
+        const h = s.y1 - s.y0;
+        const cy = (s.y0 + s.y1) / 2;
+        if (s.kind === 'landmark') {
+          const basePed = new THREE.Mesh(
+            new THREE.CylinderGeometry(s.r * 0.92, s.r * 1.02, 3.2, 24),
+            plateauSideMat
+          );
+          basePed.position.set(s.cx, s.y0 + 1.6, s.cz);
+          basePed.castShadow = true;
+          basePed.receiveShadow = true;
+          this.worldGroup.add(basePed);
+
+          const totem = new THREE.Mesh(
+            new THREE.CylinderGeometry(s.r * 0.45, s.r * 0.65, Math.max(4, h - 3), 16),
+            trimMat
+          );
+          totem.position.set(s.cx, s.y0 + 3.2 + Math.max(2, (h - 3) / 2), s.cz);
+          totem.castShadow = true;
+          this.worldGroup.add(totem);
+
+          const sunOrb = new THREE.Mesh(
+            new THREE.OctahedronGeometry(s.r * 0.68, 0),
+            new THREE.MeshStandardMaterial({ color: map.trimColor || '#fff176', emissive: map.trimColor || '#ff9e3d', emissiveIntensity: 0.35, roughness: 0.25 })
+          );
+          sunOrb.position.set(s.cx, s.y1 + 2.8, s.cz);
+          this.worldGroup.add(sunOrb);
+          this.animatedProps.push({ kind: 'portalSpin', mesh: sunOrb, phase: 0 });
+
+          const haloRing = new THREE.Mesh(
+            new THREE.TorusGeometry(s.r * 0.95, 0.48, 8, 24),
+            new THREE.MeshBasicMaterial({ color: map.trimColor || '#ffd447' })
+          );
+          haloRing.position.set(s.cx, s.y1 + 2.8, s.cz);
+          haloRing.rotation.x = Math.PI * 0.28;
+          this.worldGroup.add(haloRing);
+          this.animatedProps.push({ kind: 'portalSpin', mesh: haloRing, phase: 1.5 });
+        } else if (s.kind === 'plateau') {
+          // Smooth 360-degree drivable hill apron (rounded crest + curved toe, ~27-29 deg middle slope)
+          const sw = s.skirtW || window.KartPhysics.HILL_SKIRT_W;
+          const rings = 10;
+          const segsTheta = 48;
+          const skirtPos = [];
+          for (let k = 0; k < rings; k++) {
+            const u0 = k / rings;
+            const u1 = (k + 1) / rings;
+            const rad0 = s.r + u0 * sw;
+            const rad1 = s.r + u1 * sw;
+            const y0 = s.y0 + h * window.KartPhysics.getHillSlopeRatio(u0);
+            const y1 = s.y0 + h * window.KartPhysics.getHillSlopeRatio(u1);
+            for (let a = 0; a < segsTheta; a++) {
+              const a0 = (a / segsTheta) * Math.PI * 2;
+              const a1 = ((a + 1) / segsTheta) * Math.PI * 2;
+              const c0 = Math.cos(a0), s0 = Math.sin(a0);
+              const c1 = Math.cos(a1), s1 = Math.sin(a1);
+              const x00 = s.cx + c0 * rad0, z00 = s.cz + s0 * rad0;
+              const x01 = s.cx + c1 * rad0, z01 = s.cz + s1 * rad0;
+              const x10 = s.cx + c0 * rad1, z10 = s.cz + s0 * rad1;
+              const x11 = s.cx + c1 * rad1, z11 = s.cz + s1 * rad1;
+              skirtPos.push(
+                x00, y0, z00, x01, y0, z01, x11, y1, z11,
+                x00, y0, z00, x11, y1, z11, x10, y1, z10
+              );
+            }
+          }
+          const skirtGeo = new THREE.BufferGeometry();
+          skirtGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(skirtPos), 3));
+          skirtGeo.computeVertexNormals();
+          const hillMesh = new THREE.Mesh(skirtGeo, plateauSlopeMat);
+          hillMesh.castShadow = true;
+          hillMesh.receiveShadow = true;
+          this.worldGroup.add(hillMesh);
+
+          const cap = new THREE.Mesh(
+            new THREE.CylinderGeometry(s.r + 0.08, s.r + 0.08, 0.36, 48),
+            deckTopMat
+          );
+          cap.position.set(s.cx, s.y1 - 0.14, s.cz);
+          cap.receiveShadow = true;
+          this.worldGroup.add(cap);
+
+          const ringStripe = new THREE.Mesh(
+            new THREE.RingGeometry(s.r * 0.56, s.r * 0.72, 48),
+            new THREE.MeshBasicMaterial({ color: map.trimColor, side: THREE.DoubleSide })
+          );
+          ringStripe.rotation.x = -Math.PI / 2;
+          ringStripe.position.set(s.cx, s.y1 + 0.08, s.cz);
+          this.worldGroup.add(ringStripe);
+        } else {
+          const body = new THREE.Mesh(
+            new THREE.CylinderGeometry(s.r, s.r + 1.4, h, 36),
+            plateauSideMat
+          );
+          body.position.set(s.cx, cy, s.cz);
+          body.castShadow = true;
+          body.receiveShadow = true;
+          this.worldGroup.add(body);
+        }
+        continue;
+      }
+
       const w = s.x1 - s.x0;
       const h = s.y1 - s.y0;
       const d = s.z1 - s.z0;
@@ -813,12 +1200,13 @@ export class KartRenderer3D {
       }
     }
 
-    // Build exact 3D ramp meshes (smooth multi-segment skate-park curve if curve === 'skate')
+    // Build exact 3D ramp meshes with wide, smooth curved left & right grassy/themed side hills
     const rampTex = makeRampTexture();
     const rampMat = new THREE.MeshStandardMaterial({ map: rampTex, roughness: 0.66, side: THREE.DoubleSide });
-    const rampSideMat = new THREE.MeshStandardMaterial({ color: plateauSideCol, roughness: 0.78, side: THREE.DoubleSide });
     for (const r of map.ramps) {
-      const segs = r.curve === 'skate' ? 14 : 1;
+      const segs = r.curve === 'skate' ? 14 : 8;
+      const sideCols = 8;
+      const sw = r.sideSkirtW || window.KartPhysics.HILL_SKIRT_W;
       const posArr = [];
       const uvArr = [];
       const topVertCount = segs * 6;
@@ -829,8 +1217,8 @@ export class KartRenderer3D {
         if (r.dir === 'z+' || r.dir === 'z-') {
           const zA = r.z0 + t0 * (r.z1 - r.z0);
           const zB = r.z0 + t1 * (r.z1 - r.z0);
-          const yA = window.KartPhysics.getRampHeight(r, (r.x0 + r.x1) / 2, zA);
-          const yB = window.KartPhysics.getRampHeight(r, (r.x0 + r.x1) / 2, zB);
+          const yA = window.KartPhysics.getRampHeight(r, (r.x0 + r.x1) / 2, zA) + 0.03;
+          const yB = window.KartPhysics.getRampHeight(r, (r.x0 + r.x1) / 2, zB) + 0.03;
           const vA = r.dir === 'z+' ? t0 : 1 - t0;
           const vB = r.dir === 'z+' ? t1 : 1 - t1;
           posArr.push(
@@ -844,8 +1232,8 @@ export class KartRenderer3D {
         } else {
           const xA = r.x0 + t0 * (r.x1 - r.x0);
           const xB = r.x0 + t1 * (r.x1 - r.x0);
-          const yA = window.KartPhysics.getRampHeight(r, xA, (r.z0 + r.z1) / 2);
-          const yB = window.KartPhysics.getRampHeight(r, xB, (r.z0 + r.z1) / 2);
+          const yA = window.KartPhysics.getRampHeight(r, xA, (r.z0 + r.z1) / 2) + 0.03;
+          const yB = window.KartPhysics.getRampHeight(r, xB, (r.z0 + r.z1) / 2) + 0.03;
           const vA = r.dir === 'x+' ? t0 : 1 - t0;
           const vB = r.dir === 'x+' ? t1 : 1 - t1;
           posArr.push(
@@ -859,47 +1247,67 @@ export class KartRenderer3D {
         }
       }
 
-      // Smooth curved side skirts down to y = 0 (match every segment edge!)
+      // Smooth rounded-crest / curved-toe sloped hills on BOTH left & right sides (matching KartPhysics exactly)
       for (let s = 0; s < segs; s++) {
         const t0 = s / segs;
         const t1 = (s + 1) / segs;
-        if (r.dir === 'z+' || r.dir === 'z-') {
-          const zA = r.z0 + t0 * (r.z1 - r.z0);
-          const zB = r.z0 + t1 * (r.z1 - r.z0);
-          const yA = window.KartPhysics.getRampHeight(r, (r.x0 + r.x1) / 2, zA);
-          const yB = window.KartPhysics.getRampHeight(r, (r.x0 + r.x1) / 2, zB);
-          posArr.push(
-            r.x0, 0, zA, r.x0, yA, zA, r.x0, yB, zB,
-            r.x0, 0, zA, r.x0, yB, zB, r.x0, 0, zB,
-            r.x1, 0, zA, r.x1, yB, zB, r.x1, yA, zA,
-            r.x1, 0, zA, r.x1, 0, zB, r.x1, yB, zB
-          );
-        } else {
-          const xA = r.x0 + t0 * (r.x1 - r.x0);
-          const xB = r.x0 + t1 * (r.x1 - r.x0);
-          const yA = window.KartPhysics.getRampHeight(r, xA, (r.z0 + r.z1) / 2);
-          const yB = window.KartPhysics.getRampHeight(r, xB, (r.z0 + r.z1) / 2);
-          posArr.push(
-            xA, 0, r.z0, xB, yB, r.z0, xA, yA, r.z0,
-            xA, 0, r.z0, xB, 0, r.z0, xB, yB, r.z0,
-            xA, 0, r.z1, xA, yA, r.z1, xB, yB, r.z1,
-            xA, 0, r.z1, xB, yB, r.z1, xB, 0, r.z1
+        for (let c = 0; c < sideCols; c++) {
+          const u0 = c / sideCols;
+          const u1 = (c + 1) / sideCols;
+          const f0 = window.KartPhysics.getHillSlopeRatio(u0);
+          const f1 = window.KartPhysics.getHillSlopeRatio(u1);
+          const w0 = u0 * sw;
+          const w1 = u1 * sw;
+          if (r.dir === 'z+' || r.dir === 'z-') {
+            const zA = r.z0 + t0 * (r.z1 - r.z0);
+            const zB = r.z0 + t1 * (r.z1 - r.z0);
+            const hA = window.KartPhysics.getRampHeight(r, (r.x0 + r.x1) / 2, zA) - r.yStart;
+            const hB = window.KartPhysics.getRampHeight(r, (r.x0 + r.x1) / 2, zB) - r.yStart;
+            const yA0 = r.yStart + hA * f0;
+            const yA1 = r.yStart + hA * f1;
+            const yB0 = r.yStart + hB * f0;
+            const yB1 = r.yStart + hB * f1;
+            // Left wing (-X outward)
+            posArr.push(
+              r.x0 - w0, yA0, zA, r.x0 - w1, yA1, zA, r.x0 - w1, yB1, zB,
+              r.x0 - w0, yA0, zA, r.x0 - w1, yB1, zB, r.x0 - w0, yB0, zB,
+              // Right wing (+X outward)
+              r.x1 + w0, yA0, zA, r.x1 + w1, yB1, zB, r.x1 + w1, yA1, zA,
+              r.x1 + w0, yA0, zA, r.x1 + w0, yB0, zB, r.x1 + w1, yB1, zB
+            );
+          } else {
+            const xA = r.x0 + t0 * (r.x1 - r.x0);
+            const xB = r.x0 + t1 * (r.x1 - r.x0);
+            const hA = window.KartPhysics.getRampHeight(r, xA, (r.z0 + r.z1) / 2) - r.yStart;
+            const hB = window.KartPhysics.getRampHeight(r, xB, (r.z0 + r.z1) / 2) - r.yStart;
+            const yA0 = r.yStart + hA * f0;
+            const yA1 = r.yStart + hA * f1;
+            const yB0 = r.yStart + hB * f0;
+            const yB1 = r.yStart + hB * f1;
+            // North wing (-Z outward)
+            posArr.push(
+              xA, yA0, r.z0 - w0, xB, yB1, r.z0 - w1, xA, yA1, r.z0 - w1,
+              xA, yA0, r.z0 - w0, xB, yB0, r.z0 - w0, xB, yB1, r.z0 - w1,
+              // South wing (+Z outward)
+              xA, yA0, r.z1 + w0, xA, yA1, r.z1 + w1, xB, yB1, r.z1 + w1,
+              xA, yA0, r.z1 + w0, xB, yB1, r.z1 + w1, xB, yB0, r.z1 + w0
+            );
+          }
+          uvArr.push(
+            u0, t0, u1, t0, u1, t1, u0, t0, u1, t1, u0, t1,
+            u0, t0, u1, t1, u1, t0, u0, t0, u0, t1, u1, t1
           );
         }
-        uvArr.push(
-          0, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1, 0,
-          0, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1
-        );
       }
 
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(posArr), 3));
       geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uvArr), 2));
       geo.addGroup(0, topVertCount, 0);
-      geo.addGroup(topVertCount, segs * 12, 1);
+      geo.addGroup(topVertCount, segs * sideCols * 12, 1);
       geo.computeVertexNormals();
 
-      const rampMesh = new THREE.Mesh(geo, [rampMat, rampSideMat]);
+      const rampMesh = new THREE.Mesh(geo, [rampMat, plateauSlopeMat]);
       rampMesh.receiveShadow = true;
       this.worldGroup.add(rampMesh);
     }
@@ -1025,11 +1433,19 @@ export class KartRenderer3D {
 
   addScenery(map) {
     const coords = [];
-    for (let x = -map.halfW - 18; x <= map.halfW + 18; x += 36) {
-      coords.push([x, -map.halfD - 18], [x, map.halfD + 18]);
-    }
-    for (let z = -map.halfD + 18; z <= map.halfD - 18; z += 36) {
-      coords.push([-map.halfW - 18, z], [map.halfW + 18, z]);
+    if (map.shape === 'oval') {
+      const count = 42;
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2;
+        coords.push([Math.cos(ang) * (map.halfW + 17), Math.sin(ang) * (map.halfD + 17)]);
+      }
+    } else {
+      for (let x = -map.halfW - 18; x <= map.halfW + 18; x += 36) {
+        coords.push([x, -map.halfD - 18], [x, map.halfD + 18]);
+      }
+      for (let z = -map.halfD + 18; z <= map.halfD - 18; z += 36) {
+        coords.push([-map.halfW - 18, z], [map.halfW + 18, z]);
+      }
     }
 
     const n = coords.length;
@@ -1131,6 +1547,161 @@ export class KartRenderer3D {
     }
     cloudInst.instanceMatrix.needsUpdate = true;
     this.worldGroup.add(cloudInst);
+
+    // Moving Scenery 1: Floating Hot Air Balloons drifting around the sky (theme-matched)
+    const balloonColors = map.id === 'volcano'
+      ? [['#ff4d2e', '#ffe066'], ['#ff8a3d', '#543236'], ['#ffd447', '#ff3d7f'], ['#ff6a2b', '#fff176']]
+      : map.id === 'cyber'
+        ? [['#00e5ff', '#7fe0d0'], ['#b07cff', '#1ce0af'], ['#3d9cff', '#ffe066'], ['#ff3d7f', '#7fe0d0']]
+        : map.id === 'swamp'
+          ? [['#9bf73e', '#25633a'], ['#ffd447', '#6ee447'], ['#5ce6a0', '#b2f74a'], ['#7fe0d0', '#ffe066']]
+          : map.id === 'ruins'
+            ? [['#ffd447', '#2494d8'], ['#5ce6a0', '#f0dc9e'], ['#ff8a3d', '#ffe3a8'], ['#3d9cff', '#ffd447']]
+            : [
+                ['#ff4d79', '#ffd447'],
+                ['#7fe0d0', '#ff8a3d'],
+                ['#b07cff', '#86f257'],
+                ['#3d9cff', '#fff176']
+              ];
+    for (let i = 0; i < balloonColors.length; i++) {
+      const [cA, cB] = balloonColors[i];
+      const bg = new THREE.Group();
+      const env = new THREE.Mesh(
+        new THREE.SphereGeometry(6.8, 12, 10),
+        new THREE.MeshLambertMaterial({ color: cA })
+      );
+      env.scale.set(1, 1.18, 1);
+      env.position.y = 6;
+      const stripe = new THREE.Mesh(
+        new THREE.CylinderGeometry(6.9, 6.4, 3.2, 12),
+        new THREE.MeshLambertMaterial({ color: cB })
+      );
+      stripe.position.y = 5.6;
+      const cone = new THREE.Mesh(
+        new THREE.ConeGeometry(4.2, 5.2, 10),
+        new THREE.MeshLambertMaterial({ color: cA })
+      );
+      cone.rotation.x = Math.PI;
+      cone.position.y = 0.6;
+      const basket = new THREE.Mesh(
+        new THREE.BoxGeometry(2.8, 2.2, 2.8),
+        new THREE.MeshLambertMaterial({ color: '#8d5b32' })
+      );
+      basket.position.y = -4.2;
+      bg.add(env, stripe, cone, basket);
+      const ang = (i / balloonColors.length) * Math.PI * 2 + 0.3;
+      const rx = map.halfW + 78 + (i % 2) * 28;
+      const rz = map.halfD + 66 + (i % 2) * 24;
+      const baseY = 46 + (i % 2) * 14;
+      bg.position.set(Math.cos(ang) * rx, baseY, Math.sin(ang) * rz);
+      this.worldGroup.add(bg);
+      this.animatedProps.push({
+        kind: 'balloonOrbit',
+        mesh: bg,
+        rx,
+        rz,
+        baseY,
+        baseAng: ang,
+        speed: 0.055 + i * 0.008,
+        phase: i * 1.7
+      });
+    }
+
+    // Moving Scenery 2: Spinning Low-Poly Cartoon Windmills outside the arena rim
+    const windmillAngles = [0.68, 2.46, -1.55];
+    const bladeGeo = new THREE.BoxGeometry(1.7, 14.5, 0.35);
+    const windTowerMat = new THREE.MeshLambertMaterial({ color: map.id === 'volcano' ? '#523234' : map.id === 'cyber' ? '#13423b' : '#f4f8e8' });
+    const windRoofMat = new THREE.MeshLambertMaterial({ color: map.trimColor || '#ffd447' });
+    const windBladeMat = new THREE.MeshLambertMaterial({ color: map.id === 'cyber' ? '#7fe0d0' : map.id === 'swamp' ? '#b8ff47' : '#ff8a3d' });
+    const windHubMat = new THREE.MeshLambertMaterial({ color: '#1b3d24' });
+    for (let i = 0; i < windmillAngles.length; i++) {
+      const ang = windmillAngles[i];
+      const wx = Math.cos(ang) * (map.halfW + 38);
+      const wz = Math.sin(ang) * (map.halfD + 38);
+      const wg = new THREE.Group();
+      wg.position.set(wx, 0, wz);
+      wg.lookAt(0, 0, 0);
+
+      const tower = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 5.2, 20, 10), windTowerMat);
+      tower.position.y = 10;
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(4.4, 5.5, 10), windRoofMat);
+      roof.position.y = 22.6;
+      wg.add(tower, roof);
+
+      const rotor = new THREE.Group();
+      rotor.position.set(0, 17.8, 3.9);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 1.4, 8), windHubMat);
+      hub.rotation.x = Math.PI / 2;
+      rotor.add(hub);
+      for (let b = 0; b < 4; b++) {
+        const arm = new THREE.Group();
+        arm.rotation.z = (b / 4) * Math.PI * 2;
+        const sail = new THREE.Mesh(bladeGeo, windBladeMat);
+        sail.position.y = 7.6;
+        arm.add(sail);
+        rotor.add(arm);
+      }
+      wg.add(rotor);
+      this.worldGroup.add(wg);
+      this.animatedProps.push({ kind: 'windmillSpin', mesh: rotor, speed: 1.55 + i * 0.25, phase: i * 1.1 });
+    }
+
+    // Moving Scenery 3: Scenic Cliff Waterfalls / Cyber Falls / Lavafalls with cascading flow & mist foam
+    const wfAngles = [-0.55, 3.68];
+    const wfMainCol = map.id === 'volcano' ? '#ff5722' : map.id === 'swamp' ? '#4de867' : map.id === 'cyber' ? '#00e5ff' : '#38bdf8';
+    const wfStreakA = map.id === 'volcano' ? '#ff9e3d' : map.id === 'swamp' ? '#b8ff47' : '#7fe9ff';
+    const wfStreakB = map.id === 'volcano' ? '#ffe066' : '#ffffff';
+    const rockMat = new THREE.MeshLambertMaterial({ color: map.sideColor || '#4d7c59' });
+    const poolMat = new THREE.MeshBasicMaterial({ color: wfStreakA, transparent: true, opacity: 0.78 });
+    const foamMat = new THREE.MeshBasicMaterial({ color: wfStreakB, transparent: true, opacity: 0.88 });
+    for (let i = 0; i < wfAngles.length; i++) {
+      const ang = wfAngles[i];
+      const fx = Math.cos(ang) * (map.halfW + 25);
+      const fz = Math.sin(ang) * (map.halfD + 25);
+      const wfGroup = new THREE.Group();
+      wfGroup.position.set(fx, 0, fz);
+      wfGroup.lookAt(0, 0, 0);
+
+      const cliff = new THREE.Mesh(new THREE.CylinderGeometry(14, 18, 44, 8), rockMat);
+      cliff.position.set(0, 22, -6);
+      wfGroup.add(cliff);
+
+      // Animated water stream canvas texture
+      const wc = document.createElement('canvas');
+      wc.width = 128;
+      wc.height = 128;
+      const wctx = wc.getContext('2d');
+      wctx.fillStyle = wfMainCol;
+      wctx.fillRect(0, 0, 128, 128);
+      for (let s = 0; s < 16; s++) {
+        wctx.fillStyle = s % 2 === 0 ? wfStreakA : wfStreakB;
+        wctx.fillRect(((s * 29) % 108) + 4, (s * 17) % 128, 8, 28);
+      }
+      const wfTex = new THREE.CanvasTexture(wc);
+      wfTex.wrapS = THREE.RepeatWrapping;
+      wfTex.wrapT = THREE.RepeatWrapping;
+      wfTex.colorSpace = THREE.SRGBColorSpace;
+
+      const stream = new THREE.Mesh(
+        new THREE.PlaneGeometry(15.5, 41),
+        new THREE.MeshBasicMaterial({ map: wfTex, transparent: true, opacity: 0.96, side: THREE.DoubleSide })
+      );
+      stream.position.set(0, 21.5, 11.2);
+      stream.rotation.x = -0.11;
+      wfGroup.add(stream);
+
+      const basin = new THREE.Mesh(new THREE.CylinderGeometry(13, 14, 0.65, 14), poolMat);
+      basin.position.set(0, 0.3, 14.8);
+      wfGroup.add(basin);
+
+      const foam = new THREE.Mesh(new THREE.RingGeometry(5.2, 10.5, 16), foamMat);
+      foam.rotation.x = -Math.PI / 2;
+      foam.position.set(0, 0.72, 14.8);
+      wfGroup.add(foam);
+
+      this.worldGroup.add(wfGroup);
+      this.animatedProps.push({ kind: 'waterfallFlow', tex: wfTex, foam, phase: i * 1.4 });
+    }
     void n;
   }
 
@@ -1161,6 +1732,7 @@ export class KartRenderer3D {
       this.disposeObject3D(vis.shadowDisc);
     }
     this.kartVisuals.clear();
+    this.lastKartPos.clear();
     for (const m of this.projMeshes.values()) {
       this.scene.remove(m);
       this.disposeObject3D(m);
@@ -1184,6 +1756,20 @@ export class KartRenderer3D {
     this.particles = [];
     if (this.particleInstanced) {
       this.particleInstanced.count = 0;
+    }
+    this.driftTrails = [];
+    if (this.driftTrailInstanced) {
+      this.driftTrailInstanced.count = 0;
+    }
+    this.confetti = [];
+    if (this.confettiInstanced) {
+      this.confettiInstanced.count = 0;
+    }
+    if (this.comicPopupPool) {
+      for (const cp of this.comicPopupPool) {
+        cp.active = false;
+        cp.sprite.visible = false;
+      }
     }
   }
 
@@ -1224,6 +1810,12 @@ export class KartRenderer3D {
       emissiveIntensity: 0.55,
       roughness: 0.35
     });
+    const trapZipMat = new THREE.MeshStandardMaterial({
+      color: '#2e871f',
+      emissive: '#14420e',
+      emissiveIntensity: 0.35,
+      roughness: 0.45
+    });
     const budMats = [
       new THREE.MeshStandardMaterial({ color: '#64d93f', emissive: '#1e5c15', emissiveIntensity: 0.2, roughness: 0.72 }),
       new THREE.MeshStandardMaterial({ color: '#8ef261', emissive: '#2b731d', emissiveIntensity: 0.22, roughness: 0.7 }),
@@ -1243,6 +1835,20 @@ export class KartRenderer3D {
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.28,
+      depthWrite: false
+    });
+    const trapHaloRingMat = new THREE.MeshBasicMaterial({
+      color: '#2e7523',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.6,
+      depthWrite: false
+    });
+    const trapHaloGlowMat = new THREE.MeshBasicMaterial({
+      color: '#194d14',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.22,
       depthWrite: false
     });
 
@@ -1267,11 +1873,14 @@ export class KartRenderer3D {
       flapMat,
       glossMat,
       zipMat,
+      trapZipMat,
       budMats,
       leafMat,
       hairMat,
       haloRingMat,
       haloGlowMat,
+      trapHaloRingMat,
+      trapHaloGlowMat,
       pouchGeo,
       flapGeo,
       zipGeo,
@@ -1288,7 +1897,7 @@ export class KartRenderer3D {
     return this.stashAssets;
   }
 
-  createStashBagMesh(includeHalo = true) {
+  createStashBagMesh(includeHalo = true, isTrap = false) {
     const a = this.getStashBagAssets();
     const root = new THREE.Group();
     const bagSpin = new THREE.Group();
@@ -1351,13 +1960,15 @@ export class KartRenderer3D {
     pouch.castShadow = true;
     bagSpin.add(pouch);
 
-    // Folded top flap + bright green zip strip + round hang hole
+    // Folded top flap + bright green zip strip + round hang hole (trap has darker crooked zip strip)
     const flap = new THREE.Mesh(a.flapGeo, a.flapMat);
     flap.position.set(0, 1.24, 0);
+    if (isTrap) flap.rotation.z = 0.04;
     bagSpin.add(flap);
 
-    const zipStrip = new THREE.Mesh(a.zipGeo, a.zipMat);
+    const zipStrip = new THREE.Mesh(a.zipGeo, isTrap ? a.trapZipMat : a.zipMat);
     zipStrip.position.set(0, 0.99, 0);
+    if (isTrap) zipStrip.rotation.z = 0.11;
     bagSpin.add(zipStrip);
 
     const hangRingFront = new THREE.Mesh(a.hangHoleGeo, a.inkMat);
@@ -1383,11 +1994,11 @@ export class KartRenderer3D {
 
     if (includeHalo) {
       const halo = new THREE.Group();
-      const ring = new THREE.Mesh(a.haloRingGeo, a.haloRingMat);
+      const ring = new THREE.Mesh(a.haloRingGeo, isTrap ? a.trapHaloRingMat : a.haloRingMat);
       ring.rotation.x = -Math.PI / 2;
       halo.add(ring);
 
-      const disc = new THREE.Mesh(a.haloDiscGeo, a.haloGlowMat);
+      const disc = new THREE.Mesh(a.haloDiscGeo, isTrap ? a.trapHaloGlowMat : a.haloGlowMat);
       disc.rotation.x = -Math.PI / 2;
       disc.position.y = -0.02;
       halo.add(disc);
@@ -1473,7 +2084,105 @@ export class KartRenderer3D {
     });
   }
 
-  spawnExplosion(x, y, z, radius = 12) {
+  spawnComicPopup(kind, x, y, z, scale = 9.2) {
+    if (!this.comicPopupPool || !this.comicTextures) return;
+    const tex = this.comicTextures[kind] || this.comicTextures.BOOM;
+    let slot = this.comicPopupPool.find((c) => !c.active);
+    if (!slot) slot = this.comicPopupPool[0];
+    slot.active = true;
+    slot.life = 0.85;
+    slot.maxLife = 0.85;
+    slot.baseScale = scale;
+    slot.yStart = y + 4.4;
+    slot.sprite.material.map = tex;
+    slot.sprite.material.opacity = 1;
+    slot.sprite.material.rotation = (Math.random() - 0.5) * 0.24;
+    slot.sprite.position.set(x, slot.yStart, z);
+    slot.sprite.scale.set(0.1, 0.05, 1);
+    slot.sprite.visible = true;
+  }
+
+  spawnConfettiBurst(x, y, z) {
+    if (!this.confettiInstanced) return;
+    const palette = ['#ffd447', '#ff3d7f', '#7fe0d0', '#86f257', '#b07cff', '#ff8a3d', '#3d9cff'];
+    const burstCount = this.lowGraphics ? 14 : 32;
+    for (let i = 0; i < burstCount; i++) {
+      if (this.confetti.length >= this.confettiCapacity) this.confetti.shift();
+      const ang = (i / burstCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
+      const spd = 7 + Math.random() * 14;
+      this.confetti.push({
+        x: x + (Math.random() - 0.5) * 1.4,
+        y: y + 1.8 + Math.random() * 1.2,
+        z: z + (Math.random() - 0.5) * 1.4,
+        vx: Math.cos(ang) * spd,
+        vy: 14 + Math.random() * 14,
+        vz: Math.sin(ang) * spd,
+        rx: Math.random() * Math.PI * 2,
+        ry: Math.random() * Math.PI * 2,
+        rz: Math.random() * Math.PI * 2,
+        spinX: (Math.random() - 0.5) * 14,
+        spinY: (Math.random() - 0.5) * 14,
+        color: palette[i % palette.length],
+        life: 1.65 + Math.random() * 0.55,
+        maxLife: 2.2
+      });
+    }
+  }
+
+  triggerKartSquash(kartId, sy = 0.72, stretchZ = 1.18) {
+    const vis = this.kartVisuals.get(kartId);
+    if (!vis) return;
+    vis.squashY = sy;
+    vis.stretchZ = stretchZ;
+    vis.squashVel = (1 - sy) * 6.5;
+  }
+
+  stampDriftTrail(x, y, z, yaw, color) {
+    if (!this.driftTrailInstanced) return;
+    const cap = this.lowGraphics ? 48 : this.driftTrailCapacity;
+    while (this.driftTrails.length >= cap) {
+      this.driftTrails.shift();
+    }
+    this.driftTrails.push({
+      x,
+      y: y + 0.08,
+      z,
+      yaw,
+      color,
+      life: 0.55,
+      maxLife: 0.55
+    });
+  }
+
+  spawnGlovePow(x, y, z) {
+    this.spawnExplosion(x, y, z, 7.5);
+    this.spawnComicPopup('POW', x, y, z, 8.6);
+  }
+
+  spawnFreezePop(x, y, z) {
+    for (let p = 0; p < (this.lowGraphics ? 7 : 12); p++) {
+      this.spawnParticle(
+        x, y, z,
+        (Math.random() - 0.5) * 14,
+        4 + Math.random() * 10,
+        (Math.random() - 0.5) * 14,
+        '#7ef9ff',
+        1.15,
+        0.45
+      );
+    }
+    this.spawnComicPopup('FREEZE', x, y, z, 9.0);
+  }
+
+  spawnTrapGotcha(kartId, x, y, z) {
+    this.spawnStashPuff(x, y + 1.5, z, true);
+    this.spawnComicPopup('GOTCHA', x, y + 1.4, z, 10.0);
+    this.triggerKartSquash(kartId, 0.7, 1.22);
+    const vis = this.kartVisuals.get(kartId);
+    if (vis) vis.redFlashTimer = 0.55;
+  }
+
+  spawnExplosion(x, y, z, radius = 12, comic = true) {
     let slot = this.explosionPool.find((e) => !e.active);
     if (!slot) slot = this.explosionPool[0];
     slot.active = true;
@@ -1482,6 +2191,9 @@ export class KartRenderer3D {
     slot.maxLife = 0.48;
     slot.group.position.set(x, y, z);
     slot.group.visible = true;
+    if (comic) {
+      this.spawnComicPopup('BOOM', x, y, z, radius >= 14 ? 10.2 : 8.6);
+    }
 
     const sparkCount = this.lowGraphics ? 8 : 16;
     for (let i = 0; i < sparkCount; i++) {
@@ -1495,6 +2207,46 @@ export class KartRenderer3D {
         i % 2 === 0 ? '#ff7b29' : '#ffe066',
         1.5,
         0.5
+      );
+    }
+  }
+
+  spawnZapBolt(x, y, z) {
+    this.spawnExplosion(x, y + 0.6, z, 9.5, false);
+    this.spawnComicPopup('ZAP', x, y + 1.2, z, 9.4);
+    for (let i = 0; i < 14; i++) {
+      const h = y + (i / 14) * 7.5;
+      this.spawnParticle(
+        x + (Math.random() - 0.5) * 1.1,
+        h,
+        z + (Math.random() - 0.5) * 1.1,
+        (Math.random() - 0.5) * 6,
+        3 + Math.random() * 5,
+        (Math.random() - 0.5) * 6,
+        i % 2 === 0 ? '#5ce1ff' : '#fff176',
+        1.1,
+        0.34
+      );
+    }
+  }
+
+  spawnHammerSmash(x, y, z, rad = 18.5) {
+    this.spawnExplosion(x, y + 0.4, z, rad * 0.72, false);
+    this.spawnComicPopup('SMASH', x, y + 0.8, z, 10.6);
+    const count = this.lowGraphics ? 10 : 20;
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2;
+      const spd = 16 + Math.random() * 14;
+      this.spawnParticle(
+        x + Math.cos(ang) * 2.5,
+        y + 0.5,
+        z + Math.sin(ang) * 2.5,
+        Math.cos(ang) * spd,
+        5 + Math.random() * 8,
+        Math.sin(ang) * spd,
+        i % 2 === 0 ? '#ff9436' : '#ffe066',
+        1.35,
+        0.44
       );
     }
   }
@@ -1522,6 +2274,22 @@ export class KartRenderer3D {
         p.mesh.scale.setScalar(sc);
       } else if (p.kind === 'portalSpin') {
         p.mesh.rotation.y = nowSec * 2.2 + p.phase;
+      } else if (p.kind === 'balloonOrbit') {
+        const a = p.baseAng + nowSec * p.speed;
+        p.mesh.position.x = Math.cos(a) * p.rx;
+        p.mesh.position.z = Math.sin(a) * p.rz;
+        p.mesh.position.y = p.baseY + Math.sin(nowSec * 1.4 + p.phase) * 3.8;
+        p.mesh.rotation.y = -a;
+      } else if (p.kind === 'windmillSpin') {
+        p.mesh.rotation.z = nowSec * p.speed + p.phase;
+      } else if (p.kind === 'waterfallFlow') {
+        if (p.tex) {
+          p.tex.offset.y = -(nowSec * 1.9 + p.phase) % 1;
+        }
+        if (p.foam) {
+          const fs = 0.88 + Math.sin(nowSec * 5.2 + p.phase) * 0.14;
+          p.foam.scale.setScalar(fs);
+        }
       }
     }
 
@@ -1548,6 +2316,13 @@ export class KartRenderer3D {
       bv.group.scale.set(scaleXZ, scaleY, scaleXZ);
       bv.bagSpin.rotation.y = nowSec * 1.15 + bv.phase;
       bv.bagSpin.rotation.z = Math.sin(nowSec * 1.9 + bv.phase) * 0.08;
+      if (bv.isTrap) {
+        bv.bagSpin.position.x = Math.sin(nowSec * 36 + bv.phase) * 0.085;
+        bv.bagSpin.position.z = Math.cos(nowSec * 43 + bv.phase) * 0.06;
+      } else {
+        bv.bagSpin.position.x = 0;
+        bv.bagSpin.position.z = 0;
+      }
       if (bv.halo) {
         const pulse = 0.92 + Math.sin(nowSec * 3.8 + bv.phase) * 0.14;
         bv.halo.scale.setScalar(pulse);
@@ -1608,16 +2383,26 @@ export class KartRenderer3D {
     }
 
     const kartList = Array.isArray(karts) ? karts : (karts ? [karts] : []);
+    this.driftStampTimer += dt;
+    const shouldStampTrail = this.driftStampTimer >= 0.032;
+    if (shouldStampTrail) this.driftStampTimer = 0;
+
     for (const kart of kartList) {
+      if ((kart.respawnTimer || 0) > 0) continue;
       const fx = -Math.sin(kart.yaw);
       const fz = -Math.cos(kart.yaw);
       const rx = Math.cos(kart.yaw);
       const rz = -Math.sin(kart.yaw);
 
-      // Drift tire smoke & sparks
+      // Drift tire smoke & sparks + ribbon drift trails
       if (kart.driftDir !== 0 && kart.grounded) {
         const charged = kart.driftCharge >= window.KartPhysics.TUNING.driftChargeThreshold;
         const col = charged ? '#ffd447' : '#e6f5e4';
+        if (shouldStampTrail) {
+          const trailCol = charged ? '#ffd447' : '#cdeec4';
+          this.stampDriftTrail(kart.x - fx * 1.35 - rx * 1.25, kart.y, kart.z - fz * 1.35 - rz * 1.25, kart.yaw, trailCol);
+          this.stampDriftTrail(kart.x - fx * 1.35 + rx * 1.25, kart.y, kart.z - fz * 1.35 + rz * 1.25, kart.yaw, trailCol);
+        }
         if (Math.random() < (this.lowGraphics ? 0.3 : 0.72)) {
           const side = Math.random() < 0.5 ? -1.3 : 1.3;
           this.spawnParticle(
@@ -1632,6 +2417,9 @@ export class KartRenderer3D {
             0.38
           );
         }
+      } else if (kart.boostTimer > 0 && kart.grounded && shouldStampTrail) {
+        this.stampDriftTrail(kart.x - fx * 1.45 - rx * 1.1, kart.y, kart.z - fz * 1.45 - rz * 1.1, kart.yaw, '#ff8a3d');
+        this.stampDriftTrail(kart.x - fx * 1.45 + rx * 1.1, kart.y, kart.z - fz * 1.45 + rz * 1.1, kart.yaw, '#ff8a3d');
       }
 
       // Boost flame particles
@@ -1666,6 +2454,7 @@ export class KartRenderer3D {
       const ratio = pt.life / pt.maxLife;
       const sc = pt.baseScale * (0.4 + (1 - ratio) * 1.1) * Math.min(1, ratio * 2.2);
       dummy.position.set(pt.x, pt.y, pt.z);
+      dummy.rotation.set(0, 0, 0);
       dummy.scale.setScalar(sc);
       dummy.updateMatrix();
       this.particleInstanced.setMatrixAt(activeIdx, dummy.matrix);
@@ -1678,6 +2467,96 @@ export class KartRenderer3D {
       this.particleInstanced.instanceMatrix.needsUpdate = true;
       if (this.particleInstanced.instanceColor) this.particleInstanced.instanceColor.needsUpdate = true;
     }
+
+    // Update Drift Ribbon Trails (1 draw call)
+    if (this.driftTrailInstanced) {
+      let dIdx = 0;
+      for (let i = this.driftTrails.length - 1; i >= 0; i--) {
+        const tr = this.driftTrails[i];
+        tr.life -= dt;
+        if (tr.life <= 0) {
+          this.driftTrails.splice(i, 1);
+          continue;
+        }
+        const ratio = tr.life / tr.maxLife;
+        dummy.position.set(tr.x, tr.y, tr.z);
+        dummy.rotation.set(0, tr.yaw, 0);
+        dummy.scale.set(0.55 + ratio * 0.65, 1, ratio * 0.95);
+        dummy.updateMatrix();
+        this.driftTrailInstanced.setMatrixAt(dIdx, dummy.matrix);
+        cTmp.set(tr.color);
+        this.driftTrailInstanced.setColorAt(dIdx, cTmp);
+        dIdx += 1;
+      }
+      this.driftTrailInstanced.count = dIdx;
+      if (dIdx > 0) {
+        this.driftTrailInstanced.instanceMatrix.needsUpdate = true;
+        if (this.driftTrailInstanced.instanceColor) this.driftTrailInstanced.instanceColor.needsUpdate = true;
+      }
+    }
+
+    // Update KO Confetti Burst (1 draw call)
+    if (this.confettiInstanced) {
+      let cIdx = 0;
+      for (let i = this.confetti.length - 1; i >= 0; i--) {
+        const cf = this.confetti[i];
+        cf.life -= dt;
+        if (cf.life <= 0) {
+          this.confetti.splice(i, 1);
+          continue;
+        }
+        cf.vy -= 20 * dt;
+        cf.vx *= Math.max(0, 1 - 1.8 * dt);
+        cf.vz *= Math.max(0, 1 - 1.8 * dt);
+        cf.x += cf.vx * dt;
+        cf.y += cf.vy * dt;
+        cf.z += cf.vz * dt;
+        if (cf.y < 0.25) {
+          cf.y = 0.25;
+          cf.vy = Math.abs(cf.vy) * 0.25;
+        }
+        cf.rx += cf.spinX * dt;
+        cf.ry += cf.spinY * dt;
+        const sc = Math.min(1, (cf.life / 0.45));
+        dummy.position.set(cf.x, cf.y, cf.z);
+        dummy.rotation.set(cf.rx, cf.ry, cf.rz);
+        dummy.scale.setScalar(sc);
+        dummy.updateMatrix();
+        this.confettiInstanced.setMatrixAt(cIdx, dummy.matrix);
+        cTmp.set(cf.color);
+        this.confettiInstanced.setColorAt(cIdx, cTmp);
+        cIdx += 1;
+      }
+      this.confettiInstanced.count = cIdx;
+      if (cIdx > 0) {
+        this.confettiInstanced.instanceMatrix.needsUpdate = true;
+        if (this.confettiInstanced.instanceColor) this.confettiInstanced.instanceColor.needsUpdate = true;
+      }
+    }
+
+    // Update Comic Word Popups ("BOOM!", "ZAP!", "SMASH!", "POW!", "FREEZE!")
+    if (this.comicPopupPool) {
+      for (let i = 0; i < this.comicPopupPool.length; i++) {
+        const cp = this.comicPopupPool[i];
+        if (!cp.active) continue;
+        cp.life -= dt;
+        if (cp.life <= 0) {
+          cp.active = false;
+          cp.sprite.visible = false;
+          continue;
+        }
+        const t = 1 - cp.life / cp.maxLife;
+        const pop = t < 0.18
+          ? (t / 0.18) * 1.24
+          : t < 0.34
+            ? 1.24 - ((t - 0.18) / 0.16) * 0.24
+            : 1.0;
+        const w = cp.baseScale * pop;
+        cp.sprite.scale.set(w, w * 0.5, 1);
+        cp.sprite.position.y = cp.yStart + t * 3.8;
+        cp.sprite.material.opacity = t > 0.72 ? Math.max(0, (1 - t) / 0.28) : 1;
+      }
+    }
   }
 
   render(karts, localKartId, dt, nowSec, combat = null) {
@@ -1689,12 +2568,18 @@ export class KartRenderer3D {
       const positions = [];
       for (const entry of combat.boxes) {
         if (!Array.isArray(entry) || entry.length < 4) continue;
-        const [bid, bx, by, bz] = entry;
+        const [bid, bx, by, bz, isTrapRaw] = entry;
+        const isTrap = Boolean(isTrapRaw);
         liveBagIds.add(bid);
         positions.push({ id: bid, x: bx, y: by, z: bz });
         let bv = this.bagVisuals.get(bid);
+        if (bv && bv.isTrap !== isTrap) {
+          this.worldGroup.remove(bv.group);
+          this.bagVisuals.delete(bid);
+          bv = null;
+        }
         if (!bv) {
-          const bg = this.createStashBagMesh(true);
+          const bg = this.createStashBagMesh(true, isTrap);
           const isDrop = this.bagDropIds.delete(bid);
           bg.position.set(bx, by + 1.95, bz);
           this.worldGroup.add(bg);
@@ -1702,6 +2587,7 @@ export class KartRenderer3D {
             group: bg,
             bagSpin: bg.userData.bagSpin,
             halo: bg.userData.halo,
+            isTrap,
             x: bx,
             y: by,
             z: bz,
@@ -1721,55 +2607,100 @@ export class KartRenderer3D {
       this.bagPositions = positions;
     }
 
-    // Sync 3D Projectiles (Rocket, Machine Gun, Melon Bomb)
+    // Sync 3D Active Weapons (0: Disco Bomb, 1: Bee Swarm, 2: Boxing Glove, 3: Thunder Cloud, 4: Freeze Bubble)
     const activeProjIds = new Set();
     if (combat && Array.isArray(combat.projectiles)) {
       for (const pr of combat.projectiles) {
         activeProjIds.add(pr.id);
         let mesh = this.projMeshes.get(pr.id);
         if (!mesh) {
+          mesh = new THREE.Group();
           if (pr.kind === 0) {
-            // Rocket
-            mesh = new THREE.Group();
-            const body = new THREE.Mesh(
-              new THREE.CylinderGeometry(0.35, 0.35, 2.2, 8),
-              new THREE.MeshStandardMaterial({ color: '#ff4d4d', roughness: 0.35 })
+            // Bouncy Disco Bomb
+            const ball = new THREE.Mesh(
+              new THREE.IcosahedronGeometry(1.05, 0),
+              new THREE.MeshStandardMaterial({ color: '#ff4de3', emissive: '#a820b8', emissiveIntensity: 0.4, roughness: 0.25, metalness: 0.5 })
             );
-            body.rotation.x = Math.PI / 2;
-            const tip = new THREE.Mesh(
-              new THREE.ConeGeometry(0.45, 0.9, 8),
-              new THREE.MeshStandardMaterial({ color: '#ffd447', roughness: 0.3 })
-            );
-            tip.rotation.x = -Math.PI / 2;
-            tip.position.z = -1.35;
-            mesh.add(body);
-            mesh.add(tip);
-          } else if (pr.kind === 2) {
-            // Melon Bomb
-            mesh = new THREE.Group();
-            const sph = new THREE.Mesh(
-              new THREE.SphereGeometry(0.95, 10, 8),
-              new THREE.MeshStandardMaterial({ color: '#38a832', roughness: 0.5 })
-            );
-            const band = new THREE.Mesh(
-              new THREE.TorusGeometry(0.95, 0.14, 6, 12),
-              new THREE.MeshBasicMaterial({ color: '#ffd447' })
-            );
-            mesh.add(sph);
-            mesh.add(band);
-          } else {
-            // Acorn Gatling bullet
-            mesh = new THREE.Mesh(
-              new THREE.SphereGeometry(0.38, 6, 6),
+            const ring = new THREE.Mesh(
+              new THREE.TorusGeometry(1.3, 0.14, 6, 16),
               new THREE.MeshBasicMaterial({ color: '#ffe066' })
             );
+            ring.rotation.x = Math.PI * 0.35;
+            mesh.add(ball, ring);
+          } else if (pr.kind === 1) {
+            // Bee Swarm (orbiting yellow/black bees)
+            for (let b = 0; b < 5; b++) {
+              const ang = (b / 5) * Math.PI * 2;
+              const bee = new THREE.Mesh(
+                new THREE.SphereGeometry(0.42, 7, 6),
+                new THREE.MeshBasicMaterial({ color: b % 2 === 0 ? '#ffd447' : '#262010' })
+              );
+              bee.position.set(Math.cos(ang) * 1.15, ((b % 3) - 1) * 0.4, Math.sin(ang) * 1.15);
+              mesh.add(bee);
+            }
+          } else if (pr.kind === 2) {
+            // Giant Boxing Glove
+            const fist = new THREE.Mesh(
+              new THREE.SphereGeometry(1.35, 10, 8),
+              new THREE.MeshStandardMaterial({ color: '#ff3b4e', roughness: 0.35 })
+            );
+            fist.scale.set(1.1, 0.95, 1.35);
+            const cuff = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.8, 0.9, 0.9, 10),
+              new THREE.MeshStandardMaterial({ color: '#ffd447', roughness: 0.4 })
+            );
+            cuff.rotation.x = Math.PI / 2;
+            cuff.position.z = 1.35;
+            mesh.add(fist, cuff);
+          } else if (pr.kind === 3) {
+            // Hovering Thunder Cloud + ground warning circle
+            const cloudMat = new THREE.MeshLambertMaterial({ color: '#45546e' });
+            for (const [ox, oy, oz, r] of [[-1.5, 0, 0, 1.35], [0, 0.45, 0, 1.7], [1.5, 0, 0, 1.3], [0, -0.1, 1.1, 1.2]]) {
+              const puff = new THREE.Mesh(new THREE.SphereGeometry(r, 8, 6), cloudMat);
+              puff.position.set(ox, oy, oz);
+              mesh.add(puff);
+            }
+            const bolt = new THREE.Mesh(
+              new THREE.ConeGeometry(0.55, 2.2, 4),
+              new THREE.MeshBasicMaterial({ color: '#ffe066' })
+            );
+            bolt.rotation.x = Math.PI;
+            bolt.position.y = -1.7;
+            mesh.add(bolt);
+            const warnRing = new THREE.Mesh(
+              new THREE.RingGeometry(2.5, 3.3, 20),
+              new THREE.MeshBasicMaterial({ color: '#5ce1ff', side: THREE.DoubleSide, transparent: true, opacity: 0.78 })
+            );
+            warnRing.rotation.x = -Math.PI / 2;
+            warnRing.position.y = -6.4;
+            mesh.add(warnRing);
+          } else {
+            // Freeze Bubble
+            const core = new THREE.Mesh(
+              new THREE.IcosahedronGeometry(0.65, 0),
+              new THREE.MeshBasicMaterial({ color: '#e6ffff' })
+            );
+            const shell = new THREE.Mesh(
+              new THREE.SphereGeometry(1.25, 12, 10),
+              new THREE.MeshBasicMaterial({ color: '#7ef9ff', transparent: true, opacity: 0.55 })
+            );
+            mesh.add(core, shell);
           }
           this.scene.add(mesh);
           this.projMeshes.set(pr.id, mesh);
         }
         mesh.position.set(pr.x, pr.y, pr.z);
-        mesh.rotation.y = pr.yaw || 0;
-        if (pr.kind === 2) mesh.rotation.x += dt * 10;
+        if (pr.kind === 0) {
+          mesh.rotation.y += dt * 7;
+          mesh.rotation.x += dt * 4;
+        } else if (pr.kind === 1) {
+          mesh.rotation.y += dt * 16;
+          mesh.position.y += Math.sin(nowSec * 14) * 0.25;
+        } else if (pr.kind === 3) {
+          mesh.rotation.y = nowSec * 1.8;
+        } else {
+          mesh.rotation.y = pr.yaw || 0;
+        }
       }
     }
     for (const [id, mesh] of this.projMeshes.entries()) {
@@ -1843,11 +2774,78 @@ export class KartRenderer3D {
           vis.shieldMesh.visible = false;
         }
       }
+      if (vis.freezeMesh) {
+        vis.freezeMesh.visible = Boolean(k.frozen);
+        if (k.frozen) {
+          vis.freezeMesh.rotation.y = nowSec * 3.5;
+        }
+      }
+      if (vis.lockRing) {
+        const isLockedByLocal = Boolean(combat && combat.localLockId && combat.localLockId === k.id && !isLocal);
+        vis.lockRing.visible = isLockedByLocal;
+        if (isLockedByLocal) {
+          const pulse = 1.0 + Math.sin(nowSec * 10) * 0.14;
+          vis.lockRing.scale.setScalar(pulse);
+          vis.lockRing.rotation.z = nowSec * 2.5;
+        }
+      }
+      if (vis.warnRing) {
+        const showWarn = Boolean(isLocal && combat && combat.localWarn);
+        vis.warnRing.visible = showWarn;
+        if (showWarn) {
+          const pulse = 1.0 + Math.sin(nowSec * 14) * 0.18;
+          vis.warnRing.scale.setScalar(pulse);
+        }
+      }
 
       vis.root.position.set(k.x, k.y, k.z);
       vis.root.rotation.y = k.yaw;
       vis.body.rotation.x = k.pitch || 0;
       vis.body.rotation.z = k.roll || 0;
+
+      if (vis.redFlashTimer > 0) {
+        vis.redFlashTimer = Math.max(0, vis.redFlashTimer - dt);
+        const on = vis.redFlashTimer > 0 && Math.sin(nowSec * 42) > -0.2;
+        if (vis.bodyMat) {
+          vis.bodyMat.emissive.set(on ? '#ff1f3d' : '#000000');
+          vis.bodyMat.emissiveIntensity = on ? 0.85 : 0;
+        }
+        if (vis.darkMat) {
+          vis.darkMat.emissive.set(on ? '#ff1f3d' : '#000000');
+          vis.darkMat.emissiveIntensity = on ? 0.75 : 0;
+        }
+      }
+
+      // Remember latest 3D coordinates for KO confetti & comic bursts
+      this.lastKartPos.set(k.id, { x: k.x, y: k.y, z: k.z });
+
+      // Springy cartoon Squash & Stretch on landing, jump launch, boost & drifting
+      const groundedNow = k.grounded !== false;
+      const boosting = (k.boostTimer || 0) > 0;
+      if (!vis.wasGrounded && groundedNow) {
+        vis.squashY = 0.72;
+        vis.squashVel = 2.6;
+        vis.stretchZ = 1.14;
+      } else if (vis.wasGrounded && !groundedNow && (k.vy || 0) > 5) {
+        vis.squashY = 1.24;
+        vis.squashVel = -1.2;
+      }
+      if (!vis.wasBoosting && boosting) {
+        vis.squashY = 0.84;
+        vis.stretchZ = 1.22;
+      }
+      vis.wasGrounded = groundedNow;
+      vis.wasBoosting = boosting;
+
+      const targetSy = (k.driftDir || 0) !== 0 && groundedNow ? 0.93 : 1.0;
+      const accel = (targetSy - vis.squashY) * 120 - vis.squashVel * 14;
+      vis.squashVel += accel * Math.min(0.05, dt);
+      vis.squashY = Math.max(0.65, Math.min(1.32, vis.squashY + vis.squashVel * Math.min(0.05, dt)));
+      vis.stretchZ += (1.0 - vis.stretchZ) * Math.min(1, dt * 11);
+      const sy = vis.squashY;
+      const sx = 1 / Math.sqrt(sy);
+      const sz = sx * vis.stretchZ;
+      vis.body.scale.set(sx, sy, sz);
 
       for (const fp of vis.frontPivots) {
         fp.rotation.y = k.steerAngle || 0;
@@ -1857,7 +2855,6 @@ export class KartRenderer3D {
       }
       vis.steerWheel.rotation.z = (k.steerAngle || 0) * 1.5;
 
-      const boosting = (k.boostTimer || 0) > 0;
       for (const fc of vis.flameCones) {
         fc.visible = boosting;
         if (boosting) {
@@ -1865,19 +2862,9 @@ export class KartRenderer3D {
         }
       }
 
-      // Ground shadow under kart (tracks ground, ramps, upper decks & bridge)
-      let shadowY = 0.06;
-      for (const s of this.mapDef.solids) {
-        if (k.x >= s.x0 && k.x <= s.x1 && k.z >= s.z0 && k.z <= s.z1 && k.y >= s.y1 - 1.5) {
-          shadowY = Math.max(shadowY, s.y1 + 0.06);
-        }
-      }
-      for (const r of this.mapDef.ramps) {
-        if (k.x >= r.x0 && k.x <= r.x1 && k.z >= r.z0 && k.z <= r.z1) {
-          const ry = window.KartPhysics.getRampHeight(r, k.x, k.z);
-          if (k.y >= ry - 1.5) shadowY = Math.max(shadowY, ry + 0.06);
-        }
-      }
+      // Ground shadow under kart (tracks ground, hills, ramp wings, upper decks & bridge)
+      const supportY = window.KartPhysics.getSupportY(this.mapDef, k.x, k.y + 1.5, k.z);
+      const shadowY = Math.max(0.06, supportY + 0.06);
       vis.shadowDisc.position.set(k.x, shadowY, k.z);
       const heightAbove = Math.max(0, k.y - shadowY);
       const sScale = Math.max(0.45, 1 - heightAbove * 0.035);
@@ -1890,7 +2877,10 @@ export class KartRenderer3D {
       if (!activeIds.has(id)) {
         this.scene.remove(vis.root);
         this.scene.remove(vis.shadowDisc);
+        this.disposeObject3D(vis.root);
+        this.disposeObject3D(vis.shadowDisc);
         this.kartVisuals.delete(id);
+        this.lastKartPos.delete(id);
       }
     }
 
@@ -2011,10 +3001,19 @@ export class KartRenderer3D {
     ctx.fillStyle = map.wallColor || '#0e2813';
     ctx.fillRect(0, 0, mw, mh);
 
-    // Lower arena footprint matching theme palette & rounded outer corners
+    // Lower arena footprint matching theme palette & oval or rounded outer corners
     const mcr = (map.cornerRadius || 0) * scX;
     ctx.fillStyle = map.groundA || '#1f5a2a';
-    if (mcr > 1) {
+    if (map.shape === 'oval') {
+      ctx.beginPath();
+      ctx.ellipse(mw / 2, mh / 2, (mw - 12) / 2, (mh - 12) / 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(225, 252, 180, 0.25)';
+      ctx.lineWidth = Math.max(4, (mw - 12) * 0.14);
+      ctx.beginPath();
+      ctx.ellipse(mw / 2, mh / 2, (mw - 12) * 0.38, (mh - 12) * 0.38, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (mcr > 1) {
       ctx.beginPath();
       ctx.roundRect(6, 6, mw - 12, mh - 12, mcr);
       ctx.fill();
@@ -2022,16 +3021,31 @@ export class KartRenderer3D {
       ctx.fillRect(6, 6, mw - 12, mh - 12);
     }
 
-    // Upper plateaus, bridge & rounded pillars
+    // Upper plateaus, circular plazas (with outer hill apron), landmarks & bridge
     for (const s of map.solids) {
       if (s.kind === 'rail') continue;
+      if (s.shape === 'circle' && s.kind === 'plateau') {
+        const sw = s.skirtW || window.KartPhysics.HILL_SKIRT_W;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+        ctx.beginPath();
+        ctx.ellipse(toMx(s.cx), toMz(s.cz), (s.r + sw) * scX, (s.r + sw) * scZ, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.fillStyle = s.kind === 'bridge' || s.kind === 'tunnel_roof'
         ? (map.deckColor || '#5dc742')
         : s.kind === 'plateau'
           ? (map.groundB || '#43a339')
-          : s.kind === 'pillar'
-            ? (map.bridgeColor || '#9c7853')
-            : (map.trimColor || '#d98a38');
+          : s.kind === 'landmark'
+            ? (map.trimColor || '#ffd447')
+            : s.kind === 'pillar'
+              ? (map.bridgeColor || '#9c7853')
+              : (map.trimColor || '#d98a38');
+      if (s.shape === 'circle') {
+        ctx.beginPath();
+        ctx.ellipse(toMx(s.cx), toMz(s.cz), s.r * scX, s.r * scZ, 0, 0, Math.PI * 2);
+        ctx.fill();
+        continue;
+      }
       const sx0 = toMx(s.x0);
       const sz0 = toMz(s.z0);
       const sw = (s.x1 - s.x0) * scX;
@@ -2046,9 +3060,16 @@ export class KartRenderer3D {
       }
     }
 
-    // Ramps
-    ctx.fillStyle = '#ffd447';
+    // Ramps & their side hill wings
     for (const r of map.ramps) {
+      const rsw = r.sideSkirtW || window.KartPhysics.HILL_SKIRT_W;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+      if (r.dir === 'z+' || r.dir === 'z-') {
+        ctx.fillRect(toMx(r.x0 - rsw), toMz(r.z0), ((r.x1 - r.x0) + rsw * 2) * scX, (r.z1 - r.z0) * scZ);
+      } else {
+        ctx.fillRect(toMx(r.x0), toMz(r.z0 - rsw), (r.x1 - r.x0) * scX, ((r.z1 - r.z0) + rsw * 2) * scZ);
+      }
+      ctx.fillStyle = '#ffd447';
       ctx.fillRect(toMx(r.x0), toMz(r.z0), (r.x1 - r.x0) * scX, (r.z1 - r.z0) * scZ);
     }
 
@@ -2180,7 +3201,7 @@ export class HomeKartPreview {
       this.scene.remove(this.kartVis.root);
       this.scene.remove(this.kartVis.shadowDisc);
       this.kartVis.root.traverse((ch) => {
-        if (ch.geometry) ch.geometry.dispose();
+        if (ch.geometry && !(ch.userData && ch.userData.skipGeoDispose)) ch.geometry.dispose();
         if (ch.material) {
           const ms = Array.isArray(ch.material) ? ch.material : [ch.material];
           ms.forEach((m) => m && m.dispose());

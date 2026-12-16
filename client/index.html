@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Puff &amp; Pass — 3D Kart Battle Arena</title>
-  <link rel="stylesheet" href="style.css?v=16" />
+  <link rel="stylesheet" href="style.css?v=17" />
 </head>
 <body>
   <div id="app">
@@ -292,6 +292,12 @@
         <!-- Live Kill Feed -->
         <div id="kill-feed" class="kill-feed" aria-live="polite"></div>
 
+        <!-- Incoming Target Warning Banner -->
+        <div id="target-warning" class="target-warning hidden" role="status">⚠ INCOMING!</div>
+
+        <!-- Trap Bag Funny Toast -->
+        <div id="trap-toast" class="trap-toast hidden" role="status">It was a trap!</div>
+
         <!-- F3 Performance Debug Overlay -->
         <div id="debug-overlay" class="debug-overlay hidden" aria-hidden="true"></div>
 
@@ -515,8 +521,8 @@
     </section>
   </div>
 
-  <script src="kartPhysics.js?v=16"></script>
-  <script src="net.js?v=16"></script>
-  <script type="module" src="game.js?v=16"></script>
+  <script src="kartPhysics.js?v=21"></script>
+  <script src="net.js?v=21"></script>
+  <script type="module" src="game.js?v=21"></script>
 </body>
 </html>
