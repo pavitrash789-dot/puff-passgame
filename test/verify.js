@@ -252,52 +252,73 @@ async function runTests() {
     assert.strictEqual(grove3d.shape, 'oval', 'Emerald Sunburst must use smooth oval arena');
     assert.strictEqual(grove3d.solids.filter((s) => s.kind === 'block' || s.kind === 'pillar' || s.kind === 'rail').length, 0, 'Clutter blocks/pillars/rails must be removed from grove');
 
-    // Every curved ramp must climb smoothly up onto the Central Sunburst Plaza (y=7.5) at low speed & diagonal angles
+    // Every curved ramp must climb smoothly onto level 2 (y=8.5) at low speed & diagonal angles
     for (const r of grove3d.ramps) {
+      const rx = (r.x0 + r.x1) / 2;
       const rz = (r.z0 + r.z1) / 2;
-      const startX = r.dir === 'x+' ? r.x0 - 5 : r.x1 + 5;
-      const yawUp = r.dir === 'x+' ? -Math.PI / 2 : Math.PI / 2;
-      const lowKart = KartPhysics.createKartState('lrk', 'LowRamp', 0, { x: startX, y: 0, z: rz, yaw: yawUp });
+      const isZ = r.dir === 'z+' || r.dir === 'z-';
+      const startX = isZ ? rx : (r.dir === 'x+' ? r.x0 - 5 : r.x1 + 5);
+      const startZ = isZ ? (r.dir === 'z+' ? r.z0 - 5 : r.z1 + 5) : rz;
+      const yawUp = r.dir === 'x+' ? -Math.PI / 2 : r.dir === 'x-' ? Math.PI / 2 : r.dir === 'z+' ? Math.PI : 0;
+      const lowKart = KartPhysics.createKartState('lrk', 'LowRamp', 0, { x: startX, y: 0, z: startZ, yaw: yawUp });
       let lowPeakY = 0;
-      for (let i = 0; i < 80; i++) {
+      for (let i = 0; i < 85; i++) {
         KartPhysics.stepKart(lowKart, { throttle: 0.42, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
         if (lowKart.y > lowPeakY) lowPeakY = lowKart.y;
       }
-      assert.ok(lowPeakY >= 7.3, `Low-speed climb on ${r.dir} ramp failed, peakY=${lowPeakY}`);
+      assert.ok(lowPeakY >= 7.8, `Low-speed climb on ${r.dir} ramp failed, peakY=${lowPeakY}`);
 
-      const diagKart = KartPhysics.createKartState('drk', 'DiagRamp', 1, { x: startX, y: 0, z: rz - 5, yaw: yawUp + (r.dir === 'x+' ? 0.2 : -0.2) });
+      const diagKart = KartPhysics.createKartState('drk', 'DiagRamp', 1, {
+        x: isZ ? startX - 5 : startX,
+        y: 0,
+        z: isZ ? startZ : startZ - 5,
+        yaw: yawUp + (r.dir === 'x+' || r.dir === 'z-' ? 0.18 : -0.18)
+      });
       let diagPeakY = 0;
-      for (let i = 0; i < 70; i++) {
+      for (let i = 0; i < 75; i++) {
         KartPhysics.stepKart(diagKart, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
         if (diagKart.y > diagPeakY) diagPeakY = diagKart.y;
       }
-      assert.ok(diagPeakY >= 7.2, `Diagonal climb on ${r.dir} ramp failed, peakY=${diagPeakY}`);
+      assert.ok(diagPeakY >= 7.6, `Diagonal climb on ${r.dir} ramp failed, peakY=${diagPeakY}`);
     }
 
-    // Drive smoothly down West curved ramp from Central Plaza (y=7.5 -> y=0)
-    const downKart = KartPhysics.createKartState('dnk', 'DownRamp', 2, { x: -36, y: 7.5, z: 0, yaw: Math.PI / 2 });
+    // Drive through North Tunnel underneath overpass cleanly (y=0, x: -55 -> >48) + drive across North Bridge (y=8.5, z: -84 -> > -32)
+    const tunnelKart = KartPhysics.createKartState('tnk', 'TunnelRunner', 0, { x: -54, y: 0, z: -96, yaw: -Math.PI / 2 });
+    for (let i = 0; i < 65; i++) {
+      KartPhysics.stepKart(tunnelKart, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
+    }
+    assert.ok(tunnelKart.x > 48 && tunnelKart.y < 0.5, `Kart should drive straight through tunnel underneath deck, x=${tunnelKart.x} y=${tunnelKart.y}`);
+
+    const bridgeKart = KartPhysics.createKartState('brk', 'BridgeRunner', 1, { x: 0, y: 8.5, z: -84, yaw: Math.PI });
+    for (let i = 0; i < 40; i++) {
+      KartPhysics.stepKart(bridgeKart, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
+    }
+    assert.ok(bridgeKart.z > -32 && bridgeKart.y >= 8.2, `Kart should cross elevated bridge cleanly onto center hill, z=${bridgeKart.z} y=${bridgeKart.y}`);
+
+    // Drive smoothly down West curved ramp from Central Hill (y=8.5 -> y=0)
+    const downKart = KartPhysics.createKartState('dnk', 'DownRamp', 2, { x: -30, y: 8.5, z: 0, yaw: Math.PI / 2 });
     for (let i = 0; i < 55; i++) {
       KartPhysics.stepKart(downKart, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
     }
     assert.ok(downKart.y < 0.5 && downKart.x < -82, `Descending curved ramp reaches ring road cleanly, y=${downKart.y} x=${downKart.x}`);
 
-    // Glide cleanly along oval stadium outer wall without stopping
-    const ovalKart = KartPhysics.createKartState('ck', 'OvalGlide', 3, { x: 115, y: 0, z: 95, yaw: -1.6 });
+    // Glide cleanly along round bowl outer wall without stopping
+    const ovalKart = KartPhysics.createKartState('ck', 'OvalGlide', 3, { x: 0, y: 0, z: 152, yaw: -2.0 });
     for (let i = 0; i < 36; i++) {
       KartPhysics.stepKart(ovalKart, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
     }
-    assert.ok(!KartPhysics.isPointOutsideArena(grove3d, ovalKart.x, ovalKart.z, KartPhysics.KART_RADIUS - 0.1), 'Oval glider stays inside oval boundary');
-    assert.ok(Math.hypot(ovalKart.vx, ovalKart.vz) > 15, 'Kart glides along curved oval wall without stopping');
+    assert.ok(!KartPhysics.isPointOutsideArena(grove3d, ovalKart.x, ovalKart.z, KartPhysics.KART_RADIUS - 0.1), 'Oval glider stays inside round bowl boundary');
+    assert.ok(Math.hypot(ovalKart.vx, ovalKart.vz) > 15, 'Kart glides along curved outer wall without stopping');
 
     // Ring road West boost pad boosts kart smoothly
-    const boostKart = KartPhysics.createKartState('tk', 'RingBoostTester', 1, { x: -138, y: 0, z: -18, yaw: Math.PI });
+    const boostKart = KartPhysics.createKartState('tk', 'RingBoostTester', 1, { x: -134, y: 0, z: -18, yaw: Math.PI });
     for (let i = 0; i < 25; i++) {
       KartPhysics.stepKart(boostKart, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
     }
     assert.strictEqual(boostKart.y, 0, 'Ring road keeps kart cleanly on ground');
     assert.ok(boostKart.boostTimer > 0, 'Ring road boost pad should trigger boost');
 
-    const jumpKart = KartPhysics.createKartState('jk', 'JumpTester', 2, { x: 0, y: 0, z: -71, yaw: Math.PI });
+    const jumpKart = KartPhysics.createKartState('jk', 'JumpTester', 2, { x: -104, y: 0, z: 42, yaw: -Math.PI / 2 });
     let jumped = false;
     for (let i = 0; i < 15; i++) {
       const ev = KartPhysics.stepKart(jumpKart, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
@@ -305,52 +326,56 @@ async function runTests() {
     }
     assert.ok(jumped && jumpKart.y > 5, `Jump pad should launch kart vertically, got y=${jumpKart.y}`);
 
-    // Drive straight up the raised circular platform hill from the side (no vertical wall!)
-    const hillClimbKart = KartPhysics.createKartState('hk', 'HillClimbTester', 3, { x: 0, y: 0, z: -64, yaw: Math.PI });
+    // Drive straight up the raised circular centre hill from diagonal side (no vertical wall!)
+    const hillClimbKart = KartPhysics.createKartState('hk', 'HillClimbTester', 3, { x: -42, y: 0, z: -36, yaw: Math.atan2(-42, -36) });
     let climbedTilt = false;
     for (let i = 0; i < 60; i++) {
       KartPhysics.stepKart(hillClimbKart, { throttle: 0.75, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
-      if (hillClimbKart.pitch > 0.15) climbedTilt = true;
+      if (hillClimbKart.pitch > 0.12) climbedTilt = true;
     }
-    assert.ok(hillClimbKart.y >= 7.0 && climbedTilt, `Circular plateau hill lets kart drive smoothly to top y=${hillClimbKart.y}`);
+    assert.ok(hillClimbKart.y >= 7.8 && climbedTilt, `Circular centre hill lets kart drive smoothly to top y=${hillClimbKart.y}`);
 
     // Drive up West ramp from BOTTOM at LOW speed and HIGH speed without bouncing/sticking
-    const lowBottom = KartPhysics.createKartState('lb', 'LowBottom', 0, { x: -90, y: 0, z: 0, yaw: -Math.PI / 2 });
-    for (let i = 0; i < 85; i++) {
+    const lowBottom = KartPhysics.createKartState('lb', 'LowBottom', 0, { x: -88, y: 0, z: 0, yaw: -Math.PI / 2 });
+    for (let i = 0; i < 90; i++) {
       KartPhysics.stepKart(lowBottom, { throttle: 0.5, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
     }
-    assert.ok(lowBottom.y >= 7.0 && lowBottom.x > -42, `Low-speed bottom climb reaches plaza top y=${lowBottom.y.toFixed(2)}`);
+    assert.ok(lowBottom.y >= 8.0 && lowBottom.x > -34, `Low-speed bottom climb reaches plaza top y=${lowBottom.y.toFixed(2)}`);
 
-    const highBottom = KartPhysics.createKartState('hb', 'HighBottom', 0, { x: -102, y: 0, z: 0, yaw: -Math.PI / 2 });
+    const highBottom = KartPhysics.createKartState('hb', 'HighBottom', 0, { x: -98, y: 0, z: 0, yaw: -Math.PI / 2 });
     highBottom.boostTimer = 2.0;
     let highAirTicks = 0;
     for (let i = 0; i < 42; i++) {
       KartPhysics.stepKart(highBottom, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
       if (!highBottom.grounded) highAirTicks += 1;
     }
-    assert.ok(highBottom.y >= 7.0 && highAirTicks <= 2, `High-speed climb hugs ramp crest smoothly, y=${highBottom.y.toFixed(2)} air=${highAirTicks}`);
+    assert.ok(highBottom.y >= 7.8 && highAirTicks <= 2, `High-speed climb hugs ramp crest smoothly, y=${highBottom.y.toFixed(2)} air=${highAirTicks}`);
 
     // Drive up West ramp from LEFT side (z < -14) and RIGHT side (z > 14) smoothly
-    const leftSideKart = KartPhysics.createKartState('ls', 'LeftSide', 1, { x: -52, y: 0, z: -34, yaw: Math.PI });
+    const leftSideKart = KartPhysics.createKartState('ls', 'LeftSide', 1, { x: -46, y: 0, z: -29, yaw: Math.PI });
     let leftRollSeen = false;
-    for (let i = 0; i < 40; i++) {
+    let leftPeakY = 0;
+    for (let i = 0; i < 42; i++) {
       KartPhysics.stepKart(leftSideKart, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
+      if (leftSideKart.y > leftPeakY) leftPeakY = leftSideKart.y;
       if (Math.abs(leftSideKart.roll) > 0.08) leftRollSeen = true;
     }
-    assert.ok(leftSideKart.y >= 4.0 && leftRollSeen, `Left-side ramp slope lets kart drive smoothly up y=${leftSideKart.y.toFixed(2)}`);
+    assert.ok(leftPeakY >= 4.0 && leftRollSeen, `Left-side ramp slope lets kart drive smoothly up peakY=${leftPeakY.toFixed(2)}`);
 
-    const rightSideKart = KartPhysics.createKartState('rs', 'RightSide', 2, { x: -52, y: 0, z: 34, yaw: 0 });
+    const rightSideKart = KartPhysics.createKartState('rs', 'RightSide', 2, { x: -46, y: 0, z: 29, yaw: 0 });
     let rightRollSeen = false;
-    for (let i = 0; i < 40; i++) {
+    let rightPeakY = 0;
+    for (let i = 0; i < 42; i++) {
       KartPhysics.stepKart(rightSideKart, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
+      if (rightSideKart.y > rightPeakY) rightPeakY = rightSideKart.y;
       if (Math.abs(rightSideKart.roll) > 0.08) rightRollSeen = true;
     }
-    assert.ok(rightSideKart.y >= 4.0 && rightRollSeen, `Right-side ramp slope lets kart drive smoothly up y=${rightSideKart.y.toFixed(2)}`);
+    assert.ok(rightPeakY >= 4.0 && rightRollSeen, `Right-side ramp slope lets kart drive smoothly up peakY=${rightPeakY.toFixed(2)}`);
 
-    const totemKart = KartPhysics.createKartState('tk2', 'LandmarkTester', 3, { x: 0, y: 7.5, z: -5, yaw: 0 });
+    const totemKart = KartPhysics.createKartState('tk2', 'LandmarkTester', 3, { x: 0, y: 8.5, z: -4, yaw: 0 });
     KartPhysics.stepKart(totemKart, { throttle: 0, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
-    assert.ok(totemKart.z <= -9.2, `Central landmark should push kart smoothly outside r=7.5, got z=${totemKart.z}`);
-    console.log('PASS: 3D kart physics, sloped ramp wings (bottom/left/right low & high speed), circular hill slopes & landmark');
+    assert.ok(totemKart.z <= -7.8, `Central landmark should push kart smoothly outside r=6.2, got z=${totemKart.z}`);
+    console.log('PASS: 3D kart physics, sloped ramp wings (bottom/left/right low & high speed), tunnels, bridge, circular hill & landmark');
 
     // 10. Phase 3 Combat: Mystery Box pickups, 6 weapons, explosions, shield & 3s respawn
     const cSim = new GameSimulation([
@@ -491,30 +516,38 @@ async function runTests() {
     invulnSim.applyDamage(i2p, 100, 'i1', 5, 10, 0);
     assert.strictEqual(i2p.hp, 100, '3s spawn protection blocks incoming damage');
 
-    // Gentle auto-aim lock-on + 2-hit KO (50 dmg each) + Freeze Bubble + Boxing Glove + Bee Swarm + Thunder Cloud + Disco Bomb + 1-hit Mega Hammer
-    c1p.x = -40; c1p.y = 0; c1p.z = 88; c1p.yaw = Math.PI / 2; // facing sideways on open ring road (clear of pads)
+    // Front-only firing (zero auto-aim): facing sideways misses enemy off to the side
+    c1p.x = -40; c1p.y = 0; c1p.z = 88; c1p.yaw = Math.PI / 2; // facing West (-X), rival is North (-Z)
     c2p.x = -40; c2p.y = 0; c2p.z = 72; c2p.yaw = 0; c2p.vx = 0; c2p.vy = 0; c2p.vz = 0;
     c1p.weaponId = 'glove'; c1p.weaponAmmo = 1; c1p.fireCooldown = 0; c1p.equipLockTimer = 0;
     cSim.step(1 / 30);
-    assert.strictEqual(c1p.lockTargetId, 'c2', 'Weapon lock-on targets rival kart');
+    assert.strictEqual(c1p.lockTargetId, '', 'Auto-aim lock-on should be completely disabled');
     cSim.triggerPlayerAttack('c1');
     for (let t = 0; t < 18; t++) cSim.step(1 / 30);
-    assert.strictEqual(c2p.hp, 50, 'Giant Boxing Glove deals 50 HP (1st of 2 hits)');
+    assert.strictEqual(c2p.hp, 100, 'Sideways front-only shot must NOT auto-aim onto off-axis enemy');
+
+    // Now aim straight ahead (yaw = 0) at rival -> rewarding front hits (52-58 dmg)
+    c1p.x = -40; c1p.y = 0; c1p.z = 88; c1p.yaw = 0; c1p.vx = 0; c1p.vy = 0; c1p.vz = 0;
+    c1p.weaponId = 'glove'; c1p.weaponAmmo = 1; c1p.fireCooldown = 0; c1p.equipLockTimer = 0;
+    cSim.triggerPlayerAttack('c1');
+    for (let t = 0; t < 18; t++) cSim.step(1 / 30);
+    assert.strictEqual(c2p.hp, 42, 'Giant Boxing Glove straight hit deals 58 HP');
     assert.ok(Math.hypot(c2p.vx, c2p.vz) > 15 || c2p.y > 0.5, 'Giant Boxing Glove punches victim flying');
 
-    // Second clean hit (Freeze Bubble -> traps + destroys 50 HP kart, or Freeze first on 100 HP)
+    // Freeze Bubble (52 dmg + freeze, straight shot)
     c2p.hp = 100; c2p.x = -40; c2p.y = 0; c2p.z = 72; c2p.vx = 0; c2p.vy = 0; c2p.vz = 0;
     c1p.x = -40; c1p.y = 0; c1p.z = 88; c1p.yaw = 0; c1p.vx = 0; c1p.vy = 0; c1p.vz = 0;
     c1p.weaponId = 'freeze'; c1p.weaponAmmo = 1; c1p.fireCooldown = 0; c1p.equipLockTimer = 0;
     cSim.triggerPlayerAttack('c1');
     for (let t = 0; t < 18; t++) cSim.step(1 / 30);
-    assert.strictEqual(c2p.hp, 50, 'Freeze Bubble deals 50 HP');
+    assert.strictEqual(c2p.hp, 48, 'Freeze Bubble straight hit deals 52 HP');
     assert.ok(c2p.freezeTimer > 1.0, `Freeze Bubble traps victim briefly, got freezeTimer=${c2p.freezeTimer}`);
 
-    // Second hit with Bee Swarm destroys 50 HP kart -> 3s respawn -> 3s spawnInvuln on respawn
+    // Second straight hit with Bee Swarm (55 dmg) destroys 48 HP kart -> 3s respawn -> 3s spawnInvuln
+    c2p.x = -40; c2p.y = 0; c2p.z = 72; c2p.vx = 0; c2p.vy = 0; c2p.vz = 0;
     c1p.weaponId = 'bees'; c1p.weaponAmmo = 1; c1p.fireCooldown = 0; c1p.equipLockTimer = 0;
     cSim.triggerPlayerAttack('c1');
-    for (let t = 0; t < 40; t++) cSim.step(1 / 30);
+    for (let t = 0; t < 24; t++) cSim.step(1 / 30);
     assert.ok(c2p.respawnTimer > 1.8, `2nd clean hit destroys kart & triggers 3s respawn, got ${c2p.respawnTimer}`);
     assert.strictEqual(c1p.kills, 1, 'Attacker kill count should increment');
     assert.strictEqual(c2p.deaths, 1, 'Victim death count should increment');
@@ -524,28 +557,31 @@ async function runTests() {
     assert.strictEqual(c2p.hp, 100, 'Respawned kart restores 100 HP');
     assert.ok(c2p.spawnInvuln >= 1.0, 'Respawn grants 3s spawn protection');
 
-    // Mega Hammer smashes close enemy in ONE hit (100 dmg), Thunder Cloud zaps target, Disco Bomb bounces
+    // Mega Hammer smashes close enemy in ONE hit (100 dmg), Thunder Cloud drifts straight ahead, Disco Bomb arcs
     c2p.spawnInvuln = 0; c2p.hp = 100;
     c2p.x = -40; c2p.y = 0; c2p.z = 74; c2p.vx = 0; c2p.vy = 0; c2p.vz = 0;
-    c1p.x = -40; c1p.y = 0; c1p.z = 86; c1p.vx = 0; c1p.vy = 0; c1p.vz = 0;
+    c1p.x = -40; c1p.y = 0; c1p.z = 86; c1p.yaw = 0; c1p.vx = 0; c1p.vy = 0; c1p.vz = 0;
     c1p.weaponId = 'hammer'; c1p.weaponAmmo = 1; c1p.fireCooldown = 0; c1p.equipLockTimer = 0;
     cSim.triggerPlayerAttack('c1');
-    assert.ok(c2p.respawnTimer > 2.5 && c2p.hp === 0, 'Mega Hammer destroys full-HP kart in ONE hit');
+    assert.ok(c2p.respawnTimer > 2.5 && c2p.hp === 0, 'Mega Hammer destroys full-HP kart in front smash');
 
-    // Thunder Cloud + Bouncy Disco Bomb spawn & active homing check
-    c2p.respawnTimer = 0; c2p.hp = 100; c2p.spawnInvuln = 0; c2p.x = -40; c2p.y = 0; c2p.z = 72; c2p.vx = 0; c2p.vy = 0; c2p.vz = 0;
+    // Thunder Cloud drifts straight forward (~45 units ahead of z=108 -> z=63) without chasing
+    c2p.respawnTimer = 0; c2p.hp = 100; c2p.spawnInvuln = 0; c2p.x = -40; c2p.y = 0; c2p.z = 64; c2p.vx = 0; c2p.vy = 0; c2p.vz = 0;
+    c1p.x = -40; c1p.y = 0; c1p.z = 108; c1p.yaw = 0; c1p.vx = 0; c1p.vy = 0; c1p.vz = 0;
     c1p.weaponId = 'cloud'; c1p.weaponAmmo = 1; c1p.fireCooldown = 0;
     cSim.triggerPlayerAttack('c1');
-    assert.ok(cSim.projectiles.some((p) => p.kind === 'cloud'), 'Thunder Cloud spawns hovering target');
-    for (let t = 0; t < 45; t++) cSim.step(1 / 30);
-    assert.strictEqual(c2p.hp, 50, 'Thunder Cloud zaps target for 50 HP');
+    const cloudProj = cSim.projectiles.find((p) => p.kind === 'cloud');
+    assert.ok(cloudProj && cloudProj.targetId === null && cloudProj.vz < -10, 'Thunder Cloud drifts straight ahead without homing');
+    for (let t = 0; t < 34; t++) cSim.step(1 / 30);
+    assert.strictEqual(c2p.hp, 45, 'Thunder Cloud front strike deals 55 HP');
 
     c1p.weaponId = 'disco'; c1p.weaponAmmo = 1; c1p.fireCooldown = 0;
     cSim.triggerPlayerAttack('c1');
-    assert.ok(cSim.projectiles.some((p) => p.kind === 'disco'), 'Bouncy Disco Bomb launches cleanly');
-    console.log('PASS: Phase 2 weapons (Disco Bomb, Bee Swarm, Boxing Glove, Thunder Cloud, Freeze Bubble, Mega Hammer, auto-aim, lock-on & 3s spawn protection)');
+    const discoProj = cSim.projectiles.find((p) => p.kind === 'disco');
+    assert.ok(discoProj && discoProj.vy > 0 && discoProj.targetId === null, 'Disco Bomb launches forward in a short arc without seeking');
+    console.log('PASS: Front-only manual weapons (zero auto-aim, straight shots, short-arc Disco Bomb, retuned dmg & 3s spawn protection)');
 
-    // 10c. Puff Rocket weapon tests: direct hit (50 dmg), splash (25 dmg), owner/shield/spawn immunity, wall/4s expiry
+    // 10c. Puff Rocket weapon tests: straight front shot, direct hit (55 dmg), splash (28 dmg), owner/shield/spawn immunity, wall/4s expiry
     {
       const puffWeaponDef = KartPhysics.WEAPONS_3D[6];
       assert.ok(puffWeaponDef && puffWeaponDef.id === 'puff_rocket', 'WEAPONS_3D[6] should be puff_rocket');
@@ -563,16 +599,16 @@ async function runTests() {
       pr1.x = -20; pr1.y = 0; pr1.z = 102; pr1.yaw = 0; pr1.vx = 0; pr1.vy = 0; pr1.vz = 0; pr1.speed = 0;
       pr2.x = -20; pr2.y = 0; pr2.z = 76; pr2.yaw = 0; pr2.vx = 0; pr2.vy = 0; pr2.vz = 0; pr2.speed = 0;
       pr3.x = -28; pr3.y = 0; pr3.z = 76; pr3.yaw = 0; pr3.vx = 0; pr3.vy = 0; pr3.vz = 0; pr3.speed = 0; // 8 units from pr2 (< 11.5 splash radius)
-      pSim.step(1 / 30); // sync kart ground heights cleanly before firing
+      pSim.step(1 / 30);
       pr1.weaponId = 'puff_rocket'; pr1.weaponAmmo = 1; pr1.fireCooldown = 0; pr1.equipLockTimer = 0;
       pSim.step(1 / 30);
-      assert.strictEqual(pr1.lockTargetId, 'pr2', 'Puff Rocket should lock onto nearest enemy in front');
+      assert.strictEqual(pr1.lockTargetId, '', 'Puff Rocket must NOT lock onto targets');
       pSim.triggerPlayerAttack('pr1');
       const launchedRocket = pSim.projectiles.find((pr) => pr.kind === 'puff_rocket');
-      assert.ok(launchedRocket, 'Firing Puff Rocket spawns puff_rocket projectile');
+      assert.ok(launchedRocket && launchedRocket.targetId === null, 'Puff Rocket launches straight with zero homing targetId');
       for (let t = 0; t < 24; t++) pSim.step(1 / 30);
-      assert.strictEqual(pr2.hp, 50, `Direct hit deals 50 damage, got hp=${pr2.hp}`);
-      assert.strictEqual(pr3.hp, 75, `Splash within blast radius deals 25 damage, got hp=${pr3.hp}`);
+      assert.strictEqual(pr2.hp, 45, `Direct hit deals 55 damage, got hp=${pr2.hp}`);
+      assert.strictEqual(pr3.hp, 72, `Splash within blast radius deals 28 damage, got hp=${pr3.hp}`);
       assert.strictEqual(pr1.hp, 100, 'Owner should never take damage from own Puff Rocket');
 
       // Shield & spawn protection immunity against Puff Rocket
@@ -626,14 +662,14 @@ async function runTests() {
     assert.ok(movedCount >= 3, `AI bots should actively drive across arena, moved=${movedCount}`);
     console.log('PASS: Phase 4 AI bots fill empty slots and navigate arena autonomously');
 
-    // 12. Phase 4 Round Maps: All 6 oval arenas (zero clutter, center landmark, skate ramps) + portals/heals/hazards
+    // 12. Distinct shapes & unique hazards for all 6 maps (zero clutter, curved edges, skate ramps)
     const expectedMapIds = ['grove', 'ruins', 'maze', 'swamp', 'cyber', 'volcano'];
     for (let i = 0; i < expectedMapIds.length; i++) {
       const mid = expectedMapIds[i];
       const mapDef = KartPhysics.getMap(mid);
       assert.strictEqual(mapDef.id, mid, `getMap should resolve ${mid}`);
-      assert.strictEqual(mapDef.shape, 'oval', `${mid} must be a smooth oval/round arena`);
-      assert.ok(mapDef.solids.some((s) => s.kind === 'landmark'), `${mid} must have a center landmark`);
+      const isCurvedShape = mapDef.shape === 'oval' || (mapDef.shape === 'rounded_rect' && (mapDef.cornerRadius || 0) >= 24);
+      assert.ok(isCurvedShape, `${mid} must have smooth outer curved boundary`);
       assert.ok(!mapDef.solids.some((s) => s.kind === 'pillar' || s.kind === 'block'), `${mid} must have zero pillar/block clutter`);
       assert.ok(mapDef.ramps.every((r) => r.curve === 'skate'), `${mid} ramps must be smooth skate-park curves`);
       const mws = await connectClient(TEST_PORT, `10.1.0.${i + 1}`);
@@ -645,46 +681,65 @@ async function runTests() {
       mws.close();
     }
 
-    // ruins z+ skate ramp (z: -84 -> -40 climbs y: 0 -> 8.0) & heal zone (-116, 0)
+    // ruins: NW skate ramp climbs onto North Twin Bridge (y=7.2), Island Heal Spring (0, 2.0, -52) heals, Fountain (0, 0, 0) launches!
     const ruinsSim = new GameSimulation([{ id: 'r1', name: 'Ruins1', colorIndex: 0, connected: true }], null, 3, 'ruins');
     const r1 = ruinsSim.players.get('r1');
-    r1.x = 0; r1.z = -80; r1.y = 0; r1.yaw = Math.PI; // facing +Z south up ramp
-    r1.speed = 46; r1.vx = 0; r1.vz = 46; r1.grounded = true;
-    for (let t = 0; t < 26; t++) ruinsSim.step(1 / 30);
-    assert.ok(r1.y > 3.5, `Driving south on ruins z+ skate ramp should climb height, got y=${r1.y.toFixed(2)}`);
+    r1.x = -114; r1.z = -24; r1.y = 0; r1.yaw = -Math.PI / 2; // facing +X east up NW bridge ramp
+    r1.speed = 46; r1.vx = 46; r1.vz = 0; r1.grounded = true;
+    ruinsSim.setPlayerInput('r1', { throttle: 1, steer: 0, drift: false, fire: false });
+    for (let t = 0; t < 40; t++) ruinsSim.step(1 / 30);
+    assert.ok(r1.y >= 6.8 && r1.x > -72, `Driving east on ruins twin-bridge ramp climbs onto North Bridge, y=${r1.y.toFixed(2)} x=${r1.x.toFixed(1)}`);
 
-    r1.x = -116; r1.y = 0; r1.z = 0; r1.vx = 0; r1.vz = 0; r1.speed = 0; r1.hp = 60;
+    ruinsSim.setPlayerInput('r1', { throttle: 0, steer: 0, drift: false, fire: false });
+
+    r1.x = 0; r1.y = 2.0; r1.z = -52; r1.vx = 0; r1.vz = 0; r1.speed = 0; r1.hp = 60;
     for (let t = 0; t < 35; t++) ruinsSim.step(1 / 30);
-    assert.ok(r1.hp >= 69, `Heal oasis should restore HP over time, got hp=${r1.hp}`);
+    assert.ok(r1.hp >= 69, `Oasis Island Heal Spring should restore HP over time, got hp=${r1.hp}`);
 
-    // maze portal (-146, 0 -> +132, 0)
+    r1.x = 0; r1.y = 0; r1.z = 0; r1.vx = 0; r1.vz = 0; r1.speed = 0; r1.jumpPadCooldown = 0;
+    ruinsSim.step(1 / 30);
+    assert.ok(r1.vy > 35 && !r1.grounded, `Temple Oasis water fountain launches kart upward, vy=${r1.vy}`);
+
+    // maze: 4 corner warp portals (-140, -94 -> +120, +80), bouncy mushroom launch, and 60s shifting hedges
     const mazeSim = new GameSimulation([{ id: 'm1', name: 'Maze1', colorIndex: 0, connected: true }], null, 3, 'maze');
     const m1 = mazeSim.players.get('m1');
-    m1.x = -146; m1.y = 0; m1.z = 0; m1.portalCooldown = 0;
+    m1.x = -140; m1.y = 0; m1.z = -94; m1.portalCooldown = 0;
     mazeSim.step(1 / 30);
-    assert.ok(m1.x > 120 && m1.portalCooldown > 2.0, `Maze portal should teleport across arena, got x=${m1.x}`);
+    assert.ok(m1.x > 100 && m1.z > 60 && m1.portalCooldown > 2.0, `Maze corner portal should warp diagonally, got x=${m1.x} z=${m1.z}`);
 
-    // swamp acid hazard (-64, -58): damage + slow
+    m1.x = 0; m1.y = 0; m1.z = 0; m1.vx = 0; m1.vz = 0; m1.jumpPadCooldown = 0;
+    mazeSim.step(1 / 30);
+    assert.ok(m1.vy > 35, `Maze bouncy mushroom launches kart upward, vy=${m1.vy}`);
+
+    assert.strictEqual(mazeSim.mapDef.activeHedgeGroup, 0, 'Hedges start in group 0');
+    mazeSim.elapsed = 60.1;
+    mazeSim.step(1 / 30);
+    assert.strictEqual(mazeSim.mapDef.activeHedgeGroup, 1, 'Hedges shift cleanly at 60s mark');
+
+    // swamp: boardwalk over acid pit (y=6.4 bridge climbs smoothly), bubbling acid pit (-64, -48) damages & slows below
     const swampSim = new GameSimulation([{ id: 's1', name: 'Swamp1', colorIndex: 0, connected: true }], null, 3, 'swamp');
     const s1 = swampSim.players.get('s1');
-    s1.spawnInvuln = 0; s1.x = -64; s1.y = 0; s1.z = -58;
+    s1.spawnInvuln = 0; s1.x = -64; s1.y = 0; s1.z = -48;
     swampSim.step(1 / 30);
     assert.ok(s1.hp < 100 && s1.hazardSlowTimer > 0, `Acid pool should deal damage and apply slow, hp=${s1.hp} slow=${s1.hazardSlowTimer}`);
 
-    // cyber portal (0, -102 -> 0, +88)
+    // cyber: tall figure-8 overpass (deckY=12.0) + loop teleporters (-160, 0 -> +140, 0) & (0, -98 -> 0, +80)
     const cyberSim = new GameSimulation([{ id: 'y1', name: 'Cyber1', colorIndex: 0, connected: true }], null, 3, 'cyber');
     const y1 = cyberSim.players.get('y1');
-    y1.x = 0; y1.y = 0; y1.z = -102; y1.portalCooldown = 0;
+    y1.x = -160; y1.y = 0; y1.z = 0; y1.portalCooldown = 0;
     cyberSim.step(1 / 30);
-    assert.ok(y1.z > 70, `Cyber teleporter should warp across reactor, got z=${y1.z}`);
+    assert.ok(y1.x > 120, `Cyber loop teleporter should warp across reactor loops, got x=${y1.x}`);
 
-    // volcano lava crater (-62, 62): damage + high bounceVy
+    // volcano: central caldera lava lake (0, 0) + basalt bridge above + server erupting lava bombs
     const volcSim = new GameSimulation([{ id: 'v1', name: 'Volc1', colorIndex: 0, connected: true }], null, 3, 'volcano');
     const v1 = volcSim.players.get('v1');
-    v1.spawnInvuln = 0; v1.x = -62; v1.y = 0; v1.z = 62; v1.vy = 0;
+    v1.spawnInvuln = 0; v1.x = 0; v1.y = 0; v1.z = 26; v1.vy = 0;
     volcSim.step(1 / 30);
-    assert.ok(v1.hp < 100 && v1.vy > 10, `Lava crater should damage and launch kart upward, hp=${v1.hp} vy=${v1.vy}`);
-    console.log('PASS: All 6 round oval maps, skate ramps, landmarks, zero clutter, heal springs, hazards & portals');
+    assert.ok(v1.hp < 100 && v1.vy > 10, `Central lava lake should damage and bounce kart upward, hp=${v1.hp} vy=${v1.vy}`);
+    for (let t = 0; t < 65; t++) volcSim.step(1 / 30);
+    const vSnap = volcSim.buildSnapshot(true);
+    assert.ok(Array.isArray(vSnap.lb) && vSnap.lb.length >= 1, 'Magma Crater server spawns erupting lava bombs with synced lb snapshot data');
+    console.log('PASS: All 6 uniquely shaped maps, bridges/tunnels, shifting hedges, lava bombs, portals & effects');
 
     // 13. Solo PLAY (instant 1 human + 4 bots + 3-2-1-GO countdown) & Clean Transition to Bot-Free Room
     const soloWs = await connectClient(TEST_PORT, '10.3.0.1');

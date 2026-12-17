@@ -574,25 +574,28 @@ function createKartVisual(colorIndex, name, isLocal) {
   freezeMesh.visible = false;
   root.add(freezeMesh);
 
-  // Target Lock-On Ring (visible when local player locks onto this kart)
-  const lockRing = new THREE.Mesh(
-    new THREE.RingGeometry(2.9, 3.65, 24),
-    new THREE.MeshBasicMaterial({ color: '#ffd447', side: THREE.DoubleSide, transparent: true, opacity: 0.92, depthWrite: false })
-  );
-  lockRing.rotation.x = -Math.PI / 2;
-  lockRing.position.y = 0.22;
-  lockRing.visible = false;
-  root.add(lockRing);
-
-  // Incoming Danger Warning Ring (visible around local kart when targeted)
-  const warnRing = new THREE.Mesh(
-    new THREE.RingGeometry(3.2, 4.1, 24),
-    new THREE.MeshBasicMaterial({ color: '#ff3d5c', side: THREE.DoubleSide, transparent: true, opacity: 0.88, depthWrite: false })
-  );
-  warnRing.rotation.x = -Math.PI / 2;
-  warnRing.position.y = 0.24;
-  warnRing.visible = false;
-  root.add(warnRing);
+  // Thin front aim line + tip ring for the local player when holding a weapon
+  let aimLine = null;
+  let aimLineMat = null;
+  if (isLocal) {
+    aimLine = new THREE.Group();
+    aimLineMat = new THREE.MeshBasicMaterial({
+      color: '#fff8c8',
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    const beam = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 34), aimLineMat);
+    beam.rotation.x = -Math.PI / 2;
+    beam.position.set(0, 0.55, -20.2);
+    const tip = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.78, 16), aimLineMat);
+    tip.rotation.x = -Math.PI / 2;
+    tip.position.set(0, 0.56, -37.2);
+    aimLine.add(beam, tip);
+    aimLine.visible = false;
+    body.add(aimLine);
+  }
 
   // Overhead nameplate for remote racers
   let nameplate = null;
@@ -609,6 +612,8 @@ function createKartVisual(colorIndex, name, isLocal) {
     trimMat,
     steerWheel,
     heldPuffCone,
+    aimLine,
+    aimLineMat,
     wheelMeshes,
     frontPivots,
     flameCones,
@@ -616,8 +621,6 @@ function createKartVisual(colorIndex, name, isLocal) {
     shadowDisc,
     shieldMesh,
     freezeMesh,
-    lockRing,
-    warnRing,
     nameplate,
     squashY: 1,
     squashVel: 0,
@@ -719,7 +722,29 @@ export class KartRenderer3D {
     this.mineMeshes = new Map();
     this.pickupJumpBags = [];
     this.stashAssets = null;
+    this.combatAssets = null;
     this.driftStampTimer = 0;
+    this._effectDummy = new THREE.Object3D();
+    this.shiftHedgeMeshes = [];
+    this.onFrogCroak = null;
+
+    // Pooled Magma Crater erupting lava bomb telegraphs (3 reusable slots, zero allocations)
+    this.lavaBombPool = [];
+    const lbRingGeo = new THREE.RingGeometry(0.82, 1.0, 24);
+    lbRingGeo.rotateX(-Math.PI / 2);
+    const lbInnerGeo = new THREE.CircleGeometry(0.84, 20);
+    lbInnerGeo.rotateX(-Math.PI / 2);
+    const lbRockGeo = new THREE.DodecahedronGeometry(1.65, 0);
+    for (let i = 0; i < 3; i++) {
+      const grp = new THREE.Group();
+      const outer = new THREE.Mesh(lbRingGeo, new THREE.MeshBasicMaterial({ color: '#ff3b1f', side: THREE.DoubleSide, transparent: true, opacity: 0.92 }));
+      const inner = new THREE.Mesh(lbInnerGeo, new THREE.MeshBasicMaterial({ color: '#ff9436', side: THREE.DoubleSide, transparent: true, opacity: 0.34, depthWrite: false }));
+      const meteor = new THREE.Mesh(lbRockGeo, new THREE.MeshBasicMaterial({ color: '#ff5a1f' }));
+      grp.add(outer, inner, meteor);
+      grp.visible = false;
+      this.scene.add(grp);
+      this.lavaBombPool.push({ group: grp, outer, inner, meteor });
+    }
 
     // Instanced particle object pool (1 draw call total, zero GC)
     this.particleCapacity = 96;
@@ -829,6 +854,13 @@ export class KartRenderer3D {
     if (this.sunLight) {
       this.sunLight.castShadow = !this.lowGraphics;
     }
+    if (this.animatedProps) {
+      for (const p of this.animatedProps) {
+        if (p.inst && typeof p.lowCount === 'number' && typeof p.highCount === 'number') {
+          p.inst.count = this.lowGraphics ? p.lowCount : p.highCount;
+        }
+      }
+    }
     this.resize();
   }
 
@@ -890,17 +922,24 @@ export class KartRenderer3D {
     }
     this.animatedProps = [];
     this.mysteryBoxMeshes = [];
+    this.shiftHedgeMeshes = [];
     this.bagPositions = [];
     if (this.bagDropIds) this.bagDropIds.clear();
+    if (this.lavaBombPool) {
+      for (const lb of this.lavaBombPool) lb.group.visible = false;
+    }
   }
 
   buildArena(mapId) {
     this.clearWorld();
     this.mapId = mapId;
-    const map = window.KartPhysics.getMap(mapId);
+    const baseMap = window.KartPhysics.getMap(mapId);
+    const map = { ...baseMap, activeHedgeGroup: 0 };
     this.mapDef = map;
 
-    this.scene.fog = new THREE.Fog(map.fogColor, 170, 520);
+    const fogNear = map.id === 'swamp' ? 105 : 170;
+    const fogFar = map.id === 'swamp' ? 350 : 520;
+    this.scene.fog = new THREE.Fog(map.fogColor, fogNear, fogFar);
     if (this.hemiLight) {
       this.hemiLight.color.set(map.skyBottom || '#f2fff6');
       this.hemiLight.groundColor.set(map.groundB || '#56a352');
@@ -931,6 +970,61 @@ export class KartRenderer3D {
         return m;
       })();
     this.worldGroup.add(floorMesh);
+
+    // Central Oasis Water Pond (Temple Oasis) & Central Boiling Lava Lake (Magma Crater)
+    if (map.pond) {
+      const pr = map.pond.r || 68;
+      const shore = new THREE.Mesh(
+        new THREE.RingGeometry(pr - 1.5, pr + 5.5, 48),
+        new THREE.MeshBasicMaterial({ color: '#f3e1a6', side: THREE.DoubleSide })
+      );
+      shore.rotation.x = -Math.PI / 2;
+      shore.position.set(map.pond.x || 0, 0.04, map.pond.z || 0);
+      this.worldGroup.add(shore);
+
+      const pondDisc = new THREE.Mesh(
+        new THREE.CylinderGeometry(pr, pr, 0.24, 48),
+        new THREE.MeshStandardMaterial({ color: '#1fb9d4', roughness: 0.25, metalness: 0.08, transparent: true, opacity: 0.86 })
+      );
+      pondDisc.position.set(map.pond.x || 0, 0.12, map.pond.z || 0);
+      pondDisc.receiveShadow = true;
+      this.worldGroup.add(pondDisc);
+
+      const sheen = new THREE.Mesh(
+        new THREE.RingGeometry(pr * 0.42, pr * 0.72, 48),
+        new THREE.MeshBasicMaterial({ color: '#9cf6ff', transparent: true, opacity: 0.26, side: THREE.DoubleSide })
+      );
+      sheen.rotation.x = -Math.PI / 2;
+      sheen.position.set(map.pond.x || 0, 0.26, map.pond.z || 0);
+      this.worldGroup.add(sheen);
+      this.animatedProps.push({ kind: 'boostRing', mesh: sheen, phase: 0.4 });
+    }
+    if (map.lavaLake) {
+      const lr = map.lavaLake.r || 58;
+      const rim = new THREE.Mesh(
+        new THREE.RingGeometry(lr - 2, lr + 5.2, 48),
+        new THREE.MeshBasicMaterial({ color: '#291a1c', side: THREE.DoubleSide })
+      );
+      rim.rotation.x = -Math.PI / 2;
+      rim.position.set(map.lavaLake.x || 0, 0.05, map.lavaLake.z || 0);
+      this.worldGroup.add(rim);
+
+      const lavaDisc = new THREE.Mesh(
+        new THREE.CylinderGeometry(lr, lr, 0.24, 48),
+        new THREE.MeshBasicMaterial({ color: '#ff4818' })
+      );
+      lavaDisc.position.set(map.lavaLake.x || 0, 0.12, map.lavaLake.z || 0);
+      this.worldGroup.add(lavaDisc);
+
+      const magmaCore = new THREE.Mesh(
+        new THREE.RingGeometry(lr * 0.26, lr * 0.74, 40),
+        new THREE.MeshBasicMaterial({ color: '#ffb830', transparent: true, opacity: 0.55, side: THREE.DoubleSide })
+      );
+      magmaCore.rotation.x = -Math.PI / 2;
+      magmaCore.position.set(map.lavaLake.x || 0, 0.26, map.lavaLake.z || 0);
+      this.worldGroup.add(magmaCore);
+      this.animatedProps.push({ kind: 'boostRing', mesh: magmaCore, phase: 0.8 });
+    }
 
     // Outer lawn/terrain skirt beyond boundary walls
     const outerFloor = new THREE.Mesh(
@@ -1155,9 +1249,12 @@ export class KartRenderer3D {
       const cz = (s.z0 + s.z1) / 2;
 
       if (s.kind === 'plateau' || s.kind === 'tunnel_roof') {
+        const bodyMat = s.kind === 'tunnel_roof'
+          ? new THREE.MeshStandardMaterial({ color: plateauSideCol, emissive: plateauSideCol, emissiveIntensity: 0.28, roughness: 0.72 })
+          : plateauSideMat;
         if ((s.cornerR || 0) > 0) {
           const bodyGeo = buildRoundedBoxGeometry(w, h - 0.5, d, s.cornerR, 7, false);
-          const body = new THREE.Mesh(bodyGeo, plateauSideMat);
+          const body = new THREE.Mesh(bodyGeo, bodyMat);
           body.position.set(cx, s.y0, cz);
           body.castShadow = true;
           body.receiveShadow = true;
@@ -1169,7 +1266,7 @@ export class KartRenderer3D {
           cap.receiveShadow = true;
           this.worldGroup.add(cap);
         } else {
-          const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), plateauSideMat);
+          const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bodyMat);
           body.position.set(cx, cy, cz);
           body.castShadow = true;
           body.receiveShadow = true;
@@ -1181,28 +1278,54 @@ export class KartRenderer3D {
           this.worldGroup.add(cap);
         }
 
-        // Glowing warm tunnel lantern bars inside the underpass ceiling
+        // Glowing warm tunnel lantern bars + open-arch entrance trim ribs spanning y=0..y0 under tunnel_roof
         if (s.kind === 'tunnel_roof') {
           for (const lx of [s.x0 + 16, cx, s.x1 - 16]) {
             const lamp = new THREE.Mesh(
-              new THREE.BoxGeometry(5, 0.45, d * 0.65),
-              new THREE.MeshBasicMaterial({ color: '#ffe57f' })
+              new THREE.BoxGeometry(6, 0.45, d * 0.65),
+              new THREE.MeshBasicMaterial({ color: '#fff3a8' })
             );
-            lamp.position.set(lx, s.y0 - 0.1, cz);
+            lamp.position.set(lx, s.y0 - 0.12, cz);
             this.worldGroup.add(lamp);
+          }
+          const archHalfSpan = Math.min(18, d * 0.42);
+          for (const mx of [s.x0 + 1.2, s.x1 - 1.2]) {
+            const mouthTrim = new THREE.Mesh(
+              new THREE.TorusGeometry(archHalfSpan, 0.72, 6, 20, Math.PI),
+              trimMat
+            );
+            mouthTrim.rotation.y = Math.PI / 2;
+            mouthTrim.scale.set(1, (s.y0 - 0.1) / archHalfSpan, 1);
+            mouthTrim.position.set(mx, 0, cz);
+            this.worldGroup.add(mouthTrim);
           }
         }
       } else if (s.kind === 'bridge') {
-        const deck = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bridgeMat);
-        deck.position.set(cx, cy, cz);
-        deck.castShadow = true;
-        deck.receiveShadow = true;
-        this.worldGroup.add(deck);
+        if ((s.cornerR || 0) > 0) {
+          const deckGeo = buildRoundedBoxGeometry(w, h, d, s.cornerR, 5, false);
+          const deck = new THREE.Mesh(deckGeo, bridgeMat);
+          deck.position.set(cx, s.y0, cz);
+          deck.castShadow = true;
+          deck.receiveShadow = true;
+          this.worldGroup.add(deck);
 
-        const topLane = new THREE.Mesh(new THREE.BoxGeometry(w, 0.45, d - 1.8), deckTopMat);
-        topLane.position.set(cx, s.y1 - 0.16, cz);
-        topLane.receiveShadow = true;
-        this.worldGroup.add(topLane);
+          const laneGeo = buildRoundedBoxGeometry(Math.max(2, w - 1.0), 0.38, Math.max(2, d - 2.0), Math.max(1, s.cornerR - 0.8), 5, true);
+          const topLane = new THREE.Mesh(laneGeo, deckTopMat);
+          topLane.position.set(cx, s.y1 - 0.36, cz);
+          topLane.receiveShadow = true;
+          this.worldGroup.add(topLane);
+        } else {
+          const deck = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bridgeMat);
+          deck.position.set(cx, cy, cz);
+          deck.castShadow = true;
+          deck.receiveShadow = true;
+          this.worldGroup.add(deck);
+
+          const topLane = new THREE.Mesh(new THREE.BoxGeometry(w, 0.45, d - 1.8), deckTopMat);
+          topLane.position.set(cx, s.y1 - 0.16, cz);
+          topLane.receiveShadow = true;
+          this.worldGroup.add(topLane);
+        }
       } else if (s.kind === 'rail') {
         if ((s.cornerR || 0) > 0) {
           const railGeo = buildRoundedBoxGeometry(w, h, d, s.cornerR, 4, true);
@@ -1214,6 +1337,33 @@ export class KartRenderer3D {
           rail.position.set(cx, cy, cz);
           this.worldGroup.add(rail);
         }
+      } else if (s.kind === 'hedge') {
+        const hedgeGrp = new THREE.Group();
+        const cr = Math.min(s.cornerR || 8, w * 0.48, d * 0.48);
+        const hedgeMat = s.shiftGroup !== undefined
+          ? new THREE.MeshStandardMaterial({ color: s.shiftGroup === 0 ? '#2fa849' : '#40bf5e', emissive: '#144d20', emissiveIntensity: 0.22, roughness: 0.75 })
+          : new THREE.MeshStandardMaterial({ color: '#1f7a32', roughness: 0.82 });
+        const leafCapMat = new THREE.MeshStandardMaterial({ color: s.shiftGroup !== undefined ? '#a7ff6b' : '#57cf4e', roughness: 0.72 });
+        const bodyGeo = buildRoundedBoxGeometry(w, h - 0.5, d, cr, 6, false);
+        const body = new THREE.Mesh(bodyGeo, hedgeMat);
+        body.position.set(cx, s.y0, cz);
+        body.castShadow = true;
+        body.receiveShadow = true;
+        hedgeGrp.add(body);
+
+        const capGeo = buildRoundedBoxGeometry(Math.max(2, w - 1.2), 0.55, Math.max(2, d - 1.2), Math.max(1, cr - 0.6), 6, true);
+        const cap = new THREE.Mesh(capGeo, leafCapMat);
+        cap.position.set(cx, s.y1 - 0.5, cz);
+        cap.receiveShadow = true;
+        hedgeGrp.add(cap);
+
+        if (s.shiftGroup !== undefined) {
+          hedgeGrp.userData.shiftGroup = s.shiftGroup;
+          hedgeGrp.userData.targetY = s.shiftGroup === 0 ? 0 : -6.9;
+          hedgeGrp.position.y = hedgeGrp.userData.targetY;
+          this.shiftHedgeMeshes.push(hedgeGrp);
+        }
+        this.worldGroup.add(hedgeGrp);
       } else if (s.kind === 'pillar') {
         if ((s.cornerR || 0) > 0) {
           const rad = Math.max(w, d) * 0.48;
@@ -1417,34 +1567,282 @@ export class KartRenderer3D {
       }
     }
 
-    // Build Jump Pads
+    // Build Jump Pads & Temple Oasis Launching Water Fountains
     for (let i = 0; i < map.jumpPads.length; i++) {
       const jp = map.jumpPads[i];
       const padGroup = new THREE.Group();
       padGroup.position.set(jp.x, jp.y + 0.15, jp.z);
 
-      const base = new THREE.Mesh(
-        new THREE.CylinderGeometry(jp.r, jp.r + 0.6, 0.55, 16),
-        new THREE.MeshStandardMaterial({ color: '#1b3d24', roughness: 0.6 })
-      );
-      padGroup.add(base);
+      if (jp.sub === 'fountain') {
+        const basinRing = new THREE.Mesh(
+          new THREE.TorusGeometry(jp.r * 0.88, 0.55, 8, 22),
+          new THREE.MeshBasicMaterial({ color: '#e6fcff' })
+        );
+        basinRing.rotation.x = Math.PI / 2;
+        padGroup.add(basinRing);
 
-      const disc = new THREE.Mesh(
-        new THREE.CylinderGeometry(jp.r * 0.78, jp.r * 0.78, 0.65, 16),
-        new THREE.MeshBasicMaterial({ color: '#5ce6a0' })
-      );
-      padGroup.add(disc);
+        const jet = new THREE.Mesh(
+          new THREE.CylinderGeometry(jp.r * 0.24, jp.r * 0.42, 7.2, 12, 1, true),
+          new THREE.MeshBasicMaterial({ color: '#a8f8ff', transparent: true, opacity: 0.72, side: THREE.DoubleSide })
+        );
+        jet.position.y = 3.6;
+        padGroup.add(jet);
 
-      const hoverRing = new THREE.Mesh(
-        new THREE.TorusGeometry(jp.r * 0.68, 0.28, 6, 16),
-        new THREE.MeshBasicMaterial({ color: '#e9f9c8' })
-      );
-      hoverRing.rotation.x = Math.PI / 2;
-      hoverRing.position.y = 1.4;
-      padGroup.add(hoverRing);
+        const splashRing = new THREE.Mesh(
+          new THREE.TorusGeometry(jp.r * 0.52, 0.42, 6, 18),
+          new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85 })
+        );
+        splashRing.rotation.x = Math.PI / 2;
+        splashRing.position.y = 5.4;
+        padGroup.add(splashRing);
 
-      this.worldGroup.add(padGroup);
-      this.animatedProps.push({ kind: 'jumpRing', mesh: hoverRing, baseY: 1.4, phase: i });
+        this.worldGroup.add(padGroup);
+        this.animatedProps.push({ kind: 'fountainJet', mesh: jet, ring: splashRing, baseY: 3.6, phase: i * 1.3 });
+      } else if (jp.sub === 'mushroom') {
+        const stem = new THREE.Mesh(
+          new THREE.CylinderGeometry(jp.r * 0.34, jp.r * 0.45, 2.2, 10),
+          new THREE.MeshLambertMaterial({ color: '#fef3c7' })
+        );
+        stem.position.y = 1.1;
+        const cap = new THREE.Mesh(
+          new THREE.SphereGeometry(jp.r * 0.85, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
+          new THREE.MeshStandardMaterial({ color: '#ff3d7f', emissive: '#991b4a', emissiveIntensity: 0.25, roughness: 0.5 })
+        );
+        cap.scale.y = 0.62;
+        cap.position.y = 1.85;
+        const spot = new THREE.Mesh(
+          new THREE.RingGeometry(jp.r * 0.36, jp.r * 0.58, 12),
+          new THREE.MeshBasicMaterial({ color: '#fff8d6', side: THREE.DoubleSide })
+        );
+        spot.rotation.x = -Math.PI / 2;
+        spot.position.y = 2.95;
+        padGroup.add(stem, cap, spot);
+        this.worldGroup.add(padGroup);
+        this.animatedProps.push({ kind: 'jumpRing', mesh: spot, baseY: 2.95, phase: i });
+      } else {
+        const base = new THREE.Mesh(
+          new THREE.CylinderGeometry(jp.r, jp.r + 0.6, 0.55, 16),
+          new THREE.MeshStandardMaterial({ color: '#1b3d24', roughness: 0.6 })
+        );
+        padGroup.add(base);
+
+        const disc = new THREE.Mesh(
+          new THREE.CylinderGeometry(jp.r * 0.78, jp.r * 0.78, 0.65, 16),
+          new THREE.MeshBasicMaterial({ color: '#5ce6a0' })
+        );
+        padGroup.add(disc);
+
+        const hoverRing = new THREE.Mesh(
+          new THREE.TorusGeometry(jp.r * 0.68, 0.28, 6, 16),
+          new THREE.MeshBasicMaterial({ color: '#e9f9c8' })
+        );
+        hoverRing.rotation.x = Math.PI / 2;
+        hoverRing.position.y = 1.4;
+        padGroup.add(hoverRing);
+
+        this.worldGroup.add(padGroup);
+        this.animatedProps.push({ kind: 'jumpRing', mesh: hoverRing, baseY: 1.4, phase: i });
+      }
+    }
+
+    // Temple Oasis Unique Effects: Instanced Drifting Petals + Floating Temple Lanterns
+    if (map.id === 'ruins') {
+      const petalMax = 24;
+      const petalLow = 10;
+      const petalInst = new THREE.InstancedMesh(
+        new THREE.PlaneGeometry(1.15, 0.72),
+        new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide, transparent: true, opacity: 0.9 }),
+        petalMax
+      );
+      const pCols = ['#ffb7d5', '#ffd6e7', '#ffe29a', '#ffc4e1'];
+      const pcTmp = new THREE.Color();
+      const petalData = [];
+      for (let i = 0; i < petalMax; i++) {
+        pcTmp.set(pCols[i % pCols.length]);
+        petalInst.setColorAt(i, pcTmp);
+        petalData.push({
+          ang: (i / petalMax) * Math.PI * 2,
+          rad: 22 + (i % 6) * 20,
+          baseY: 5 + (i % 4) * 3.5,
+          speed: 0.16 + (i % 5) * 0.04,
+          phase: i * 1.1
+        });
+      }
+      if (petalInst.instanceColor) petalInst.instanceColor.needsUpdate = true;
+      petalInst.count = this.lowGraphics ? petalLow : petalMax;
+      this.worldGroup.add(petalInst);
+      this.animatedProps.push({ kind: 'petalSwirl', inst: petalInst, data: petalData, lowCount: petalLow, highCount: petalMax });
+
+      const lanternCount = this.lowGraphics ? 4 : 10;
+      const lanternBodyGeo = new THREE.CylinderGeometry(1.1, 0.95, 2.2, 6);
+      const lanternBodyMat = new THREE.MeshBasicMaterial({ color: '#ffe57f' });
+      const lanternCapGeo = new THREE.ConeGeometry(1.35, 0.8, 6);
+      const lanternCapMat = new THREE.MeshLambertMaterial({ color: '#d97724' });
+      for (let i = 0; i < lanternCount; i++) {
+        const lg = new THREE.Group();
+        const lb = new THREE.Mesh(lanternBodyGeo, lanternBodyMat);
+        const lc = new THREE.Mesh(lanternCapGeo, lanternCapMat);
+        lc.position.y = 1.4;
+        lg.add(lb, lc);
+        const a = (i / lanternCount) * Math.PI * 2;
+        const lr = i % 2 === 0 ? 52 : 84;
+        const bx = Math.cos(a) * lr;
+        const bz = Math.sin(a) * lr;
+        const by = 11 + (i % 3) * 3.2;
+        lg.position.set(bx, by, bz);
+        this.worldGroup.add(lg);
+        this.animatedProps.push({ kind: 'lanternBob', mesh: lg, baseY: by, phase: i * 0.9 });
+      }
+    }
+
+    // Mushroom Hedge Unique Effect: Floating Glowing Spores
+    if (map.id === 'maze') {
+      const sporeMax = 26;
+      const sporeLow = 12;
+      const sporeInst = new THREE.InstancedMesh(
+        new THREE.SphereGeometry(0.65, 6, 5),
+        new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.82 }),
+        sporeMax
+      );
+      const sCols = ['#b8ff65', '#f472b6', '#d8b4fe', '#fde047'];
+      const scTmp = new THREE.Color();
+      const sporeData = [];
+      for (let i = 0; i < sporeMax; i++) {
+        scTmp.set(sCols[i % sCols.length]);
+        sporeInst.setColorAt(i, scTmp);
+        sporeData.push({
+          bx: ((i * 53) % 280) - 140,
+          bz: ((i * 41) % 200) - 100,
+          baseY: 2.8 + (i % 5) * 1.9,
+          phase: i * 0.85
+        });
+      }
+      if (sporeInst.instanceColor) sporeInst.instanceColor.needsUpdate = true;
+      sporeInst.count = this.lowGraphics ? sporeLow : sporeMax;
+      this.worldGroup.add(sporeInst);
+      this.animatedProps.push({ kind: 'sporeSwirl', inst: sporeInst, data: sporeData, lowCount: sporeLow, highCount: sporeMax });
+    }
+
+    // Toxic Bayou Unique Effects: Bayou Low Mist + Reactive Croaking Frogs
+    if (map.id === 'swamp') {
+      const mistCount = this.lowGraphics ? 4 : 8;
+      const mistMat = new THREE.MeshBasicMaterial({ color: '#b7f5a3', transparent: true, opacity: 0.22, depthWrite: false });
+      const mistGeo = new THREE.CircleGeometry(14, 16);
+      mistGeo.rotateX(-Math.PI / 2);
+      for (let i = 0; i < mistCount; i++) {
+        const a = (i / mistCount) * Math.PI * 2;
+        const mMesh = new THREE.Mesh(mistGeo, mistMat);
+        mMesh.position.set(Math.cos(a) * 86, 1.4 + (i % 2) * 0.8, Math.sin(a) * 62);
+        this.worldGroup.add(mMesh);
+        this.animatedProps.push({ kind: 'boostRing', mesh: mMesh, phase: i * 0.6 });
+      }
+
+      const frogCount = this.lowGraphics ? 6 : 12;
+      const frogBodyGeo = new THREE.SphereGeometry(0.95, 8, 6);
+      const frogEyeGeo = new THREE.SphereGeometry(0.28, 6, 5);
+      const frogMat = new THREE.MeshLambertMaterial({ color: '#78e838' });
+      const frogEyeMat = new THREE.MeshBasicMaterial({ color: '#ffe066' });
+      const spots = [
+        [-98, -14], [-98, 14], [98, -14], [98, 14],
+        [-32, -88], [32, -88], [-32, 88], [32, 88],
+        [-128, -24], [128, 24], [-118, 62], [118, -62]
+      ];
+      for (let i = 0; i < frogCount; i++) {
+        const [fx, fz] = spots[i % spots.length];
+        const fg = new THREE.Group();
+        const fBody = new THREE.Mesh(frogBodyGeo, frogMat);
+        fBody.scale.set(1.1, 0.72, 1.25);
+        fBody.position.y = 0.65;
+        const eL = new THREE.Mesh(frogEyeGeo, frogEyeMat);
+        eL.position.set(-0.42, 1.15, -0.58);
+        const eR = new THREE.Mesh(frogEyeGeo, frogEyeMat);
+        eR.position.set(0.42, 1.15, -0.58);
+        fg.add(fBody, eL, eR);
+        fg.position.set(fx, 0, fz);
+        this.worldGroup.add(fg);
+        this.animatedProps.push({
+          kind: 'frogHop',
+          mesh: fg,
+          homeX: fx,
+          homeZ: fz,
+          hopTimer: 0,
+          hopDx: 0,
+          hopDz: 0,
+          cooldown: 0,
+          phase: i * 0.7
+        });
+      }
+    }
+
+    // Neon Reactor Unique Effects: Pulsing Light Strips + Speed Lane Strips + Electric Arcs between Towers
+    if (map.id === 'cyber') {
+      const stripMat = new THREE.MeshBasicMaterial({ color: '#42fff0', transparent: true, opacity: 0.78 });
+      for (const lx of [-130, 130]) {
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.14, 72), stripMat);
+        strip.position.set(lx, 0.12, 0);
+        this.worldGroup.add(strip);
+      }
+      const deckGlow = new THREE.Mesh(new THREE.BoxGeometry(92, 0.18, 4.5), stripMat);
+      deckGlow.position.set(0, 12.1, 0);
+      this.worldGroup.add(deckGlow);
+      this.animatedProps.push({ kind: 'neonPulse', mat: stripMat });
+
+      const towerCoords = [[-72, -46], [72, -46], [72, 46], [-72, 46]];
+      const towerPairs = [[0, 1], [1, 2], [2, 3], [3, 0]];
+      const conductorGeo = new THREE.CylinderGeometry(1.1, 1.6, 20, 8);
+      const conductorMat = new THREE.MeshLambertMaterial({ color: '#145248' });
+      const orbMat = new THREE.MeshBasicMaterial({ color: '#7fe0d0' });
+      for (const [tx, tz] of towerCoords) {
+        const tw = new THREE.Mesh(conductorGeo, conductorMat);
+        tw.position.set(tx, 10, tz);
+        const orb = new THREE.Mesh(new THREE.SphereGeometry(2.1, 8, 6), orbMat);
+        orb.position.set(tx, 21, tz);
+        this.worldGroup.add(tw, orb);
+      }
+      const pairCount = this.lowGraphics ? 2 : 4;
+      for (let i = 0; i < pairCount; i++) {
+        const [aIdx, bIdx] = towerPairs[i];
+        const a = towerCoords[aIdx];
+        const b = towerCoords[bIdx];
+        const pts = [];
+        for (let s = 0; s <= 6; s++) {
+          const t = s / 6;
+          pts.push(new THREE.Vector3(a[0] + (b[0] - a[0]) * t, 21, a[1] + (b[1] - a[1]) * t));
+        }
+        const arcGeo = new THREE.BufferGeometry().setFromPoints(pts);
+        const arcLine = new THREE.Line(arcGeo, new THREE.LineBasicMaterial({ color: '#a8fff5' }));
+        this.worldGroup.add(arcLine);
+        this.animatedProps.push({ kind: 'electricArc', line: arcLine, ax: a[0], az: a[1], bx: b[0], bz: b[1], phase: i * 1.1 });
+      }
+    }
+
+    // Magma Crater Unique Effect: Falling Volcanic Ash
+    if (map.id === 'volcano') {
+      const ashMax = 32;
+      const ashLow = 14;
+      const ashInst = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(0.45, 0.45, 0.45),
+        new THREE.MeshBasicMaterial({ color: '#ffffff' }),
+        ashMax
+      );
+      const aCols = ['#ff8a3d', '#ff5722', '#2b1e21', '#543236'];
+      const acTmp = new THREE.Color();
+      const ashData = [];
+      for (let i = 0; i < ashMax; i++) {
+        acTmp.set(aCols[i % aCols.length]);
+        ashInst.setColorAt(i, acTmp);
+        ashData.push({
+          x: ((i * 59) % 280) - 140,
+          z: ((i * 43) % 280) - 140,
+          yStart: 12 + (i % 6) * 8,
+          speed: 4.5 + (i % 4) * 1.8,
+          phase: i * 0.7
+        });
+      }
+      if (ashInst.instanceColor) ashInst.instanceColor.needsUpdate = true;
+      ashInst.count = this.lowGraphics ? ashLow : ashMax;
+      this.worldGroup.add(ashInst);
+      this.animatedProps.push({ kind: 'ashFall', inst: ashInst, data: ashData, lowCount: ashLow, highCount: ashMax });
     }
 
     // Build Boost Pads
@@ -1813,6 +2211,59 @@ export class KartRenderer3D {
         cp.sprite.visible = false;
       }
     }
+  }
+
+  getCombatAssets() {
+    if (this.combatAssets) return this.combatAssets;
+    const tag = (res) => {
+      res.userData._shared = true;
+      return res;
+    };
+    const rInkMat = tag(new THREE.MeshBasicMaterial({ color: '#0b180d', side: THREE.BackSide }));
+    this.combatAssets = {
+      discoGeo: tag(new THREE.IcosahedronGeometry(1.05, 0)),
+      discoMat: tag(new THREE.MeshStandardMaterial({ color: '#ff4de3', emissive: '#a820b8', emissiveIntensity: 0.4, roughness: 0.25, metalness: 0.5 })),
+      discoRingGeo: tag(new THREE.TorusGeometry(1.3, 0.14, 6, 14)),
+      discoRingMat: tag(new THREE.MeshBasicMaterial({ color: '#ffe066' })),
+      beeGeo: tag(new THREE.SphereGeometry(0.42, 7, 6)),
+      beeGoldMat: tag(new THREE.MeshBasicMaterial({ color: '#ffd447' })),
+      beeDarkMat: tag(new THREE.MeshBasicMaterial({ color: '#262010' })),
+      gloveFistGeo: tag(new THREE.SphereGeometry(1.35, 10, 8)),
+      gloveFistMat: tag(new THREE.MeshStandardMaterial({ color: '#ff3b4e', roughness: 0.35 })),
+      gloveCuffGeo: tag(new THREE.CylinderGeometry(0.8, 0.9, 0.9, 10)),
+      gloveCuffMat: tag(new THREE.MeshStandardMaterial({ color: '#ffd447', roughness: 0.4 })),
+      cloudMat: tag(new THREE.MeshLambertMaterial({ color: '#45546e' })),
+      cloudPuffGeos: [
+        tag(new THREE.SphereGeometry(1.35, 8, 6)),
+        tag(new THREE.SphereGeometry(1.7, 8, 6)),
+        tag(new THREE.SphereGeometry(1.3, 8, 6)),
+        tag(new THREE.SphereGeometry(1.2, 8, 6))
+      ],
+      cloudBoltGeo: tag(new THREE.ConeGeometry(0.55, 2.2, 4)),
+      cloudBoltMat: tag(new THREE.MeshBasicMaterial({ color: '#ffe066' })),
+      cloudWarnGeo: tag(new THREE.RingGeometry(2.5, 3.3, 20)),
+      cloudWarnMat: tag(new THREE.MeshBasicMaterial({ color: '#5ce1ff', side: THREE.DoubleSide, transparent: true, opacity: 0.78 })),
+      rInkMat,
+      rMetalMat: tag(new THREE.MeshStandardMaterial({ color: '#cfd9e3', roughness: 0.28, metalness: 0.58 })),
+      rRedMat: tag(new THREE.MeshStandardMaterial({ color: '#ff334b', roughness: 0.35 })),
+      rDarkNozMat: tag(new THREE.MeshStandardMaterial({ color: '#242c33', roughness: 0.6 })),
+      rBodyGeo: tag(new THREE.CylinderGeometry(0.54, 0.54, 2.5, 10)),
+      rNoseGeo: tag(new THREE.ConeGeometry(0.56, 1.45, 10)),
+      rFinGeo: tag(new THREE.BoxGeometry(0.14, 0.85, 0.75)),
+      rExhaustGeo: tag(new THREE.CylinderGeometry(0.42, 0.32, 0.45, 10)),
+      rFlameGeo: tag(new THREE.ConeGeometry(0.36, 1.35, 8)),
+      rFlameMat: tag(new THREE.MeshBasicMaterial({ color: '#ff8a24', transparent: true, opacity: 0.92 })),
+      freezeCoreGeo: tag(new THREE.IcosahedronGeometry(0.65, 0)),
+      freezeCoreMat: tag(new THREE.MeshBasicMaterial({ color: '#e6ffff' })),
+      freezeShellGeo: tag(new THREE.SphereGeometry(1.25, 10, 8)),
+      freezeShellMat: tag(new THREE.MeshBasicMaterial({ color: '#7ef9ff', transparent: true, opacity: 0.55 })),
+      mineDiscGeo: tag(new THREE.CylinderGeometry(1.2, 1.45, 0.55, 10)),
+      mineDiscMat: tag(new THREE.MeshStandardMaterial({ color: '#6b3fa0', roughness: 0.55 })),
+      mineBeaconGeo: tag(new THREE.SphereGeometry(0.45, 8, 6)),
+      mineBeaconOnMat: tag(new THREE.MeshBasicMaterial({ color: '#ffd447' })),
+      mineBeaconOffMat: tag(new THREE.MeshBasicMaterial({ color: '#ff3d7f' }))
+    };
+    return this.combatAssets;
   }
 
   getStashBagAssets() {
@@ -2256,8 +2707,9 @@ export class KartRenderer3D {
   spawnZapBolt(x, y, z) {
     this.spawnExplosion(x, y + 0.6, z, 9.5, false);
     this.spawnComicPopup('ZAP', x, y + 1.2, z, 9.4);
-    for (let i = 0; i < 14; i++) {
-      const h = y + (i / 14) * 7.5;
+    const sparkCount = this.lowGraphics ? 7 : 14;
+    for (let i = 0; i < sparkCount; i++) {
+      const h = y + (i / sparkCount) * 7.5;
       this.spawnParticle(
         x + (Math.random() - 0.5) * 1.1,
         h,
@@ -2289,6 +2741,56 @@ export class KartRenderer3D {
         i % 2 === 0 ? '#ff9436' : '#ffe066',
         1.35,
         0.44
+      );
+    }
+  }
+
+  spawnFireworkShow(x, y, z) {
+    // Festive KO firework bursts (using pooled particle instances, zero extra draw calls)
+    const palette = ['#ffd447', '#ff4d79', '#5ce1ff', '#86f257', '#ff8a3d', '#c084fc'];
+    const rockets = this.lowGraphics ? 2 : 3;
+    const sparksPerBurst = this.lowGraphics ? 9 : 16;
+    for (let r = 0; r < rockets; r++) {
+      const ox = (r - 1) * 7.5;
+      const oz = (r % 2 === 0 ? 4 : -4);
+      const bx = x + ox;
+      const by = y + 12 + r * 4.5;
+      const bz = z + oz;
+      const colA = palette[(r * 2) % palette.length];
+      const colB = palette[(r * 2 + 1) % palette.length];
+      for (let i = 0; i < sparksPerBurst; i++) {
+        const phi = Math.random() * Math.PI * 2;
+        const cosTheta = Math.random() * 2 - 1;
+        const sinTheta = Math.sqrt(Math.max(0, 1 - cosTheta * cosTheta));
+        const spd = 12 + Math.random() * 14;
+        this.spawnParticle(
+          bx, by, bz,
+          Math.cos(phi) * sinTheta * spd,
+          cosTheta * spd + 8,
+          Math.sin(phi) * sinTheta * spd,
+          i % 2 === 0 ? colA : colB,
+          1.45,
+          0.72
+        );
+      }
+    }
+  }
+
+  spawnFountainSplash(x, y, z) {
+    const count = this.lowGraphics ? 8 : 16;
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2;
+      const spd = 6 + Math.random() * 10;
+      this.spawnParticle(
+        x + Math.cos(ang) * 2.2,
+        y + 1.2,
+        z + Math.sin(ang) * 2.2,
+        Math.cos(ang) * spd,
+        14 + Math.random() * 14,
+        Math.sin(ang) * spd,
+        i % 2 === 0 ? '#a8f8ff' : '#ffffff',
+        1.2,
+        0.55
       );
     }
   }
@@ -2332,6 +2834,114 @@ export class KartRenderer3D {
           const fs = 0.88 + Math.sin(nowSec * 5.2 + p.phase) * 0.14;
           p.foam.scale.setScalar(fs);
         }
+      } else if (p.kind === 'fountainJet') {
+        const jetPulse = 0.88 + Math.sin(nowSec * 7.5 + p.phase) * 0.18;
+        p.mesh.scale.set(1, jetPulse, 1);
+        p.mesh.position.y = p.baseY * jetPulse;
+        p.mesh.rotation.y = nowSec * 2.4;
+        if (p.ring) {
+          const rs = 0.85 + ((nowSec * 1.8 + p.phase) % 0.55);
+          p.ring.scale.setScalar(rs);
+          p.ring.position.y = 4.6 + Math.sin(nowSec * 6.5 + p.phase) * 0.9;
+        }
+      } else if (p.kind === 'petalSwirl' && p.inst && p.data) {
+        const d = this._effectDummy;
+        const n = p.inst.count || p.data.length;
+        for (let pi = 0; pi < n; pi++) {
+          const pd = p.data[pi];
+          const a = pd.ang + nowSec * pd.speed;
+          const x = Math.cos(a) * pd.rad + Math.sin(nowSec * 1.7 + pd.phase) * 4;
+          const z = Math.sin(a) * pd.rad * 0.78 + Math.cos(nowSec * 1.5 + pd.phase) * 4;
+          const y = pd.baseY + Math.sin(nowSec * 1.4 + pd.phase) * 2.4;
+          d.position.set(x, y, z);
+          d.rotation.set(nowSec * 1.8 + pd.phase, a, Math.sin(nowSec * 2.2 + pd.phase));
+          d.scale.setScalar(1);
+          d.updateMatrix();
+          p.inst.setMatrixAt(pi, d.matrix);
+        }
+        p.inst.instanceMatrix.needsUpdate = true;
+      } else if (p.kind === 'lanternBob') {
+        p.mesh.position.y = p.baseY + Math.sin(nowSec * 1.6 + p.phase) * 1.25;
+        p.mesh.rotation.y = nowSec * 0.45 + p.phase;
+      } else if (p.kind === 'sporeSwirl' && p.inst && p.data) {
+        const d = this._effectDummy;
+        const n = p.inst.count || p.data.length;
+        for (let si = 0; si < n; si++) {
+          const sd = p.data[si];
+          const x = sd.bx + Math.sin(nowSec * 0.65 + sd.phase) * 7;
+          const z = sd.bz + Math.cos(nowSec * 0.55 + sd.phase) * 7;
+          const y = sd.baseY + Math.sin(nowSec * 1.3 + sd.phase) * 1.8;
+          d.position.set(x, y, z);
+          d.rotation.set(0, 0, 0);
+          d.scale.setScalar(0.85 + Math.sin(nowSec * 3.2 + sd.phase) * 0.25);
+          d.updateMatrix();
+          p.inst.setMatrixAt(si, d.matrix);
+        }
+        p.inst.instanceMatrix.needsUpdate = true;
+      } else if (p.kind === 'frogHop') {
+        if (p.cooldown > 0) p.cooldown = Math.max(0, p.cooldown - dt);
+        if (p.hopTimer > 0) {
+          p.hopTimer = Math.max(0, p.hopTimer - dt);
+          const u = 1 - p.hopTimer / 0.68;
+          p.mesh.position.x = p.homeX + p.hopDx * Math.sin(u * Math.PI) * 10;
+          p.mesh.position.z = p.homeZ + p.hopDz * Math.sin(u * Math.PI) * 10;
+          p.mesh.position.y = Math.sin(u * Math.PI) * 3.6;
+          p.mesh.rotation.y = Math.atan2(-p.hopDx, -p.hopDz);
+        } else {
+          p.mesh.position.set(p.homeX, Math.abs(Math.sin(nowSec * 2.2 + p.phase)) * 0.25, p.homeZ);
+          for (let ki = 0; ki < karts.length; ki++) {
+            const k = karts[ki];
+            const dx = p.homeX - k.x;
+            const dz = p.homeZ - k.z;
+            if (dx * dx + dz * dz < 19 * 19) {
+              const len = Math.hypot(dx, dz) || 1;
+              p.hopDx = dx / len;
+              p.hopDz = dz / len;
+              p.hopTimer = 0.68;
+              if (p.cooldown <= 0 && this.onFrogCroak) {
+                p.cooldown = 1.8;
+                this.onFrogCroak(p.homeX, p.homeZ);
+              }
+              break;
+            }
+          }
+        }
+      } else if (p.kind === 'neonPulse' && p.mat) {
+        p.mat.opacity = 0.52 + (Math.sin(nowSec * 5.2) * 0.5 + 0.5) * 0.42;
+      } else if (p.kind === 'electricArc' && p.line) {
+        const pos = p.line.geometry.attributes.position;
+        for (let s = 1; s < 6; s++) {
+          const t = s / 6;
+          const jitX = Math.sin(nowSec * 38 + s * 2.1 + p.phase) * 3.2;
+          const jitY = 21 + Math.cos(nowSec * 44 + s * 1.7 + p.phase) * 3.0;
+          const jitZ = Math.sin(nowSec * 34 + s * 2.7 + p.phase) * 3.2;
+          pos.setXYZ(s, p.ax + (p.bx - p.ax) * t + jitX, jitY, p.az + (p.bz - p.az) * t + jitZ);
+        }
+        pos.needsUpdate = true;
+      } else if (p.kind === 'ashFall' && p.inst && p.data) {
+        const d = this._effectDummy;
+        const n = p.inst.count || p.data.length;
+        for (let ai = 0; ai < n; ai++) {
+          const ad = p.data[ai];
+          const fallSpan = 48;
+          const y = ((ad.yStart + 36 - (nowSec * ad.speed + ad.phase * 4)) % fallSpan + fallSpan) % fallSpan;
+          d.position.set(ad.x + Math.sin(nowSec * 1.1 + ad.phase) * 4, y, ad.z + Math.cos(nowSec * 0.9 + ad.phase) * 4);
+          d.rotation.set(nowSec * 1.8 + ad.phase, nowSec * 1.4, 0);
+          d.scale.setScalar(1);
+          d.updateMatrix();
+          p.inst.setMatrixAt(ai, d.matrix);
+        }
+        p.inst.instanceMatrix.needsUpdate = true;
+      }
+    }
+
+    // Smoothly animate Mushroom Hedge shifting hedges up/down when server toggles activeHedgeGroup
+    if (this.shiftHedgeMeshes && this.shiftHedgeMeshes.length > 0 && this.mapDef) {
+      const grp = typeof this.mapDef.activeHedgeGroup === 'number' ? this.mapDef.activeHedgeGroup : 0;
+      for (let i = 0; i < this.shiftHedgeMeshes.length; i++) {
+        const hm = this.shiftHedgeMeshes[i];
+        const targetY = hm.userData.shiftGroup === grp ? 0 : -6.9;
+        hm.position.y += (targetY - hm.position.y) * Math.min(1, dt * 4.5);
       }
     }
 
@@ -2650,6 +3260,7 @@ export class KartRenderer3D {
     }
 
     // Sync 3D Active Weapons (0: Disco Bomb, 1: Bee Swarm, 2: Boxing Glove, 3: Thunder Cloud, 4: Freeze Bubble, 5: Puff Rocket)
+    const ca = this.getCombatAssets();
     const activeProjIds = new Set();
     if (combat && Array.isArray(combat.projectiles)) {
       for (const pr of combat.projectiles) {
@@ -2659,104 +3270,73 @@ export class KartRenderer3D {
           mesh = new THREE.Group();
           if (pr.kind === 0) {
             // Bouncy Disco Bomb
-            const ball = new THREE.Mesh(
-              new THREE.IcosahedronGeometry(1.05, 0),
-              new THREE.MeshStandardMaterial({ color: '#ff4de3', emissive: '#a820b8', emissiveIntensity: 0.4, roughness: 0.25, metalness: 0.5 })
-            );
-            const ring = new THREE.Mesh(
-              new THREE.TorusGeometry(1.3, 0.14, 6, 16),
-              new THREE.MeshBasicMaterial({ color: '#ffe066' })
-            );
+            const ball = new THREE.Mesh(ca.discoGeo, ca.discoMat);
+            const ring = new THREE.Mesh(ca.discoRingGeo, ca.discoRingMat);
             ring.rotation.x = Math.PI * 0.35;
             mesh.add(ball, ring);
           } else if (pr.kind === 1) {
             // Bee Swarm (orbiting yellow/black bees)
             for (let b = 0; b < 5; b++) {
               const ang = (b / 5) * Math.PI * 2;
-              const bee = new THREE.Mesh(
-                new THREE.SphereGeometry(0.42, 7, 6),
-                new THREE.MeshBasicMaterial({ color: b % 2 === 0 ? '#ffd447' : '#262010' })
-              );
+              const bee = new THREE.Mesh(ca.beeGeo, b % 2 === 0 ? ca.beeGoldMat : ca.beeDarkMat);
               bee.position.set(Math.cos(ang) * 1.15, ((b % 3) - 1) * 0.4, Math.sin(ang) * 1.15);
               mesh.add(bee);
             }
           } else if (pr.kind === 2) {
             // Giant Boxing Glove
-            const fist = new THREE.Mesh(
-              new THREE.SphereGeometry(1.35, 10, 8),
-              new THREE.MeshStandardMaterial({ color: '#ff3b4e', roughness: 0.35 })
-            );
+            const fist = new THREE.Mesh(ca.gloveFistGeo, ca.gloveFistMat);
             fist.scale.set(1.1, 0.95, 1.35);
-            const cuff = new THREE.Mesh(
-              new THREE.CylinderGeometry(0.8, 0.9, 0.9, 10),
-              new THREE.MeshStandardMaterial({ color: '#ffd447', roughness: 0.4 })
-            );
+            const cuff = new THREE.Mesh(ca.gloveCuffGeo, ca.gloveCuffMat);
             cuff.rotation.x = Math.PI / 2;
             cuff.position.z = 1.35;
             mesh.add(fist, cuff);
           } else if (pr.kind === 3) {
             // Hovering Thunder Cloud + ground warning circle
-            const cloudMat = new THREE.MeshLambertMaterial({ color: '#45546e' });
-            for (const [ox, oy, oz, r] of [[-1.5, 0, 0, 1.35], [0, 0.45, 0, 1.7], [1.5, 0, 0, 1.3], [0, -0.1, 1.1, 1.2]]) {
-              const puff = new THREE.Mesh(new THREE.SphereGeometry(r, 8, 6), cloudMat);
-              puff.position.set(ox, oy, oz);
+            const puffPos = [[-1.5, 0, 0], [0, 0.45, 0], [1.5, 0, 0], [0, -0.1, 1.1]];
+            for (let pi = 0; pi < puffPos.length; pi++) {
+              const puff = new THREE.Mesh(ca.cloudPuffGeos[pi], ca.cloudMat);
+              puff.position.set(puffPos[pi][0], puffPos[pi][1], puffPos[pi][2]);
               mesh.add(puff);
             }
-            const bolt = new THREE.Mesh(
-              new THREE.ConeGeometry(0.55, 2.2, 4),
-              new THREE.MeshBasicMaterial({ color: '#ffe066' })
-            );
+            const bolt = new THREE.Mesh(ca.cloudBoltGeo, ca.cloudBoltMat);
             bolt.rotation.x = Math.PI;
             bolt.position.y = -1.7;
             mesh.add(bolt);
-            const warnRing = new THREE.Mesh(
-              new THREE.RingGeometry(2.5, 3.3, 20),
-              new THREE.MeshBasicMaterial({ color: '#5ce1ff', side: THREE.DoubleSide, transparent: true, opacity: 0.78 })
-            );
+            const warnRing = new THREE.Mesh(ca.cloudWarnGeo, ca.cloudWarnMat);
             warnRing.rotation.x = -Math.PI / 2;
             warnRing.position.y = -6.4;
             mesh.add(warnRing);
           } else if (pr.kind === 5) {
             // Fired "Puff Rocket": metallic body, red nose cone, 4 tail fins, glowing exhaust & flickering flame
             const rocketSpin = new THREE.Group();
-            const rInkMat = new THREE.MeshBasicMaterial({ color: '#0b180d', side: THREE.BackSide });
-            const metalMat = new THREE.MeshStandardMaterial({ color: '#cfd9e3', roughness: 0.28, metalness: 0.58 });
-            const redMat = new THREE.MeshStandardMaterial({ color: '#ff334b', roughness: 0.35 });
-            const darkNozMat = new THREE.MeshStandardMaterial({ color: '#242c33', roughness: 0.6 });
 
-            const bodyTube = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.54, 2.5, 10), metalMat);
+            const bodyTube = new THREE.Mesh(ca.rBodyGeo, ca.rMetalMat);
             bodyTube.rotation.x = Math.PI / 2;
-            const bodyInk = new THREE.Mesh(bodyTube.geometry, rInkMat);
+            const bodyInk = new THREE.Mesh(ca.rBodyGeo, ca.rInkMat);
             bodyInk.rotation.copy(bodyTube.rotation);
             bodyInk.scale.set(1.16, 1.03, 1.16);
-            bodyInk.userData.skipGeoDispose = true;
 
-            const noseCone = new THREE.Mesh(new THREE.ConeGeometry(0.56, 1.45, 10), redMat);
+            const noseCone = new THREE.Mesh(ca.rNoseGeo, ca.rRedMat);
             noseCone.rotation.x = -Math.PI / 2;
             noseCone.position.z = -1.96;
-            const noseInk = new THREE.Mesh(noseCone.geometry, rInkMat);
+            const noseInk = new THREE.Mesh(ca.rNoseGeo, ca.rInkMat);
             noseInk.rotation.copy(noseCone.rotation);
             noseInk.position.copy(noseCone.position);
             noseInk.scale.set(1.16, 1.08, 1.16);
-            noseInk.userData.skipGeoDispose = true;
 
-            const finGeo = new THREE.BoxGeometry(0.14, 0.85, 0.75);
             for (let f = 0; f < 4; f++) {
-              const fin = new THREE.Mesh(finGeo, redMat);
+              const fin = new THREE.Mesh(ca.rFinGeo, ca.rRedMat);
               const ang = (f / 4) * Math.PI * 2;
               fin.position.set(Math.cos(ang) * 0.62, Math.sin(ang) * 0.62, 0.88);
               fin.rotation.z = ang + Math.PI / 2;
               rocketSpin.add(fin);
             }
 
-            const exhaustNoz = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.32, 0.45, 10), darkNozMat);
+            const exhaustNoz = new THREE.Mesh(ca.rExhaustGeo, ca.rDarkNozMat);
             exhaustNoz.rotation.x = Math.PI / 2;
             exhaustNoz.position.z = 1.42;
 
-            const flameCone = new THREE.Mesh(
-              new THREE.ConeGeometry(0.36, 1.35, 8),
-              new THREE.MeshBasicMaterial({ color: '#ff8a24', transparent: true, opacity: 0.92 })
-            );
+            const flameCone = new THREE.Mesh(ca.rFlameGeo, ca.rFlameMat);
             flameCone.rotation.x = Math.PI / 2;
             flameCone.position.z = 2.15;
 
@@ -2767,14 +3347,8 @@ export class KartRenderer3D {
             mesh.userData.smokeAccum = 0;
           } else {
             // Freeze Bubble
-            const core = new THREE.Mesh(
-              new THREE.IcosahedronGeometry(0.65, 0),
-              new THREE.MeshBasicMaterial({ color: '#e6ffff' })
-            );
-            const shell = new THREE.Mesh(
-              new THREE.SphereGeometry(1.25, 12, 10),
-              new THREE.MeshBasicMaterial({ color: '#7ef9ff', transparent: true, opacity: 0.55 })
-            );
+            const core = new THREE.Mesh(ca.freezeCoreGeo, ca.freezeCoreMat);
+            const shell = new THREE.Mesh(ca.freezeShellGeo, ca.freezeShellMat);
             mesh.add(core, shell);
           }
           this.scene.add(mesh);
@@ -2834,15 +3408,9 @@ export class KartRenderer3D {
         let mesh = this.mineMeshes.get(mn.id);
         if (!mesh) {
           mesh = new THREE.Group();
-          const disc = new THREE.Mesh(
-            new THREE.CylinderGeometry(1.2, 1.45, 0.55, 10),
-            new THREE.MeshStandardMaterial({ color: '#6b3fa0', roughness: 0.55 })
-          );
+          const disc = new THREE.Mesh(ca.mineDiscGeo, ca.mineDiscMat);
           disc.position.y = 0.28;
-          const beacon = new THREE.Mesh(
-            new THREE.SphereGeometry(0.45, 8, 6),
-            new THREE.MeshBasicMaterial({ color: '#ff3d7f' })
-          );
+          const beacon = new THREE.Mesh(ca.mineBeaconGeo, ca.mineBeaconOffMat);
           beacon.position.y = 0.65;
           mesh.add(disc);
           mesh.add(beacon);
@@ -2851,7 +3419,7 @@ export class KartRenderer3D {
         }
         mesh.position.set(mn.x, mn.y, mn.z);
         const blink = mn.armed && Math.sin(nowSec * 14) > 0;
-        mesh.children[1].material.color.set(blink ? '#ffd447' : '#ff3d7f');
+        mesh.children[1].material = blink ? ca.mineBeaconOnMat : ca.mineBeaconOffMat;
       }
     }
     for (const [id, mesh] of this.mineMeshes.entries()) {
@@ -2859,6 +3427,29 @@ export class KartRenderer3D {
         this.scene.remove(mesh);
         this.disposeObject3D(mesh);
         this.mineMeshes.delete(id);
+      }
+    }
+
+    // Sync server-controlled Magma Crater Lava Bomb warning circles + falling magma meteors
+    if (this.lavaBombPool) {
+      const bombs = (combat && Array.isArray(combat.lavaBombs)) ? combat.lavaBombs : [];
+      for (let i = 0; i < this.lavaBombPool.length; i++) {
+        const slot = this.lavaBombPool[i];
+        if (i < bombs.length) {
+          const [, bx, by, bz, prog, rad] = bombs[i];
+          const r = rad || 9.5;
+          const u = Math.max(0, Math.min(1, prog || 0));
+          slot.group.visible = true;
+          slot.group.position.set(bx, by + 0.14, bz);
+          const pulse = r * (0.94 + Math.sin(nowSec * 18) * 0.06);
+          slot.outer.scale.setScalar(pulse);
+          slot.inner.scale.setScalar(r * Math.max(0.12, u));
+          slot.meteor.position.y = Math.max(1.2, (1 - u) * 34);
+          slot.meteor.rotation.x = nowSec * 4.2;
+          slot.meteor.rotation.z = nowSec * 3.1;
+        } else {
+          slot.group.visible = false;
+        }
       }
     }
 
@@ -2895,21 +3486,15 @@ export class KartRenderer3D {
           vis.freezeMesh.rotation.y = nowSec * 3.5;
         }
       }
-      if (vis.lockRing) {
-        const isLockedByLocal = Boolean(combat && combat.localLockId && combat.localLockId === k.id && !isLocal);
-        vis.lockRing.visible = isLockedByLocal;
-        if (isLockedByLocal) {
-          const pulse = 1.0 + Math.sin(nowSec * 10) * 0.14;
-          vis.lockRing.scale.setScalar(pulse);
-          vis.lockRing.rotation.z = nowSec * 2.5;
-        }
-      }
-      if (vis.warnRing) {
-        const showWarn = Boolean(isLocal && combat && combat.localWarn);
-        vis.warnRing.visible = showWarn;
-        if (showWarn) {
-          const pulse = 1.0 + Math.sin(nowSec * 14) * 0.18;
-          vis.warnRing.scale.setScalar(pulse);
+      if (vis.aimLine) {
+        const hasWeapon = isLocal && (k.respawnTimer || 0) <= 0 && typeof k.weaponIdx === 'number' && k.weaponIdx >= 0;
+        vis.aimLine.visible = hasWeapon;
+        if (hasWeapon && vis.aimLineMat) {
+          const wDef = window.KartPhysics && window.KartPhysics.WEAPONS_3D
+            ? window.KartPhysics.WEAPONS_3D[k.weaponIdx]
+            : null;
+          vis.aimLineMat.color.set(wDef ? wDef.color : '#fff8c8');
+          vis.aimLineMat.opacity = 0.52 + Math.sin(nowSec * 9) * 0.14;
         }
       }
 
@@ -2996,6 +3581,25 @@ export class KartRenderer3D {
       const sScale = Math.max(0.45, 1 - heightAbove * 0.035);
       vis.shadowDisc.scale.setScalar(sScale);
       vis.shadowDisc.material.opacity = Math.max(0.14, 0.38 - heightAbove * 0.015);
+
+      // Oasis shallow pond water splash particles while driving through the water
+      if (this.mapDef.pond && k.y < 0.75 && Math.abs(k.speed || 0) > 12) {
+        const pdx = k.x - (this.mapDef.pond.x || 0);
+        const pdz = k.z - (this.mapDef.pond.z || 0);
+        if (pdx * pdx + pdz * pdz < (this.mapDef.pond.r - 2) * (this.mapDef.pond.r - 2) && Math.random() < (this.lowGraphics ? 0.18 : 0.42)) {
+          this.spawnParticle(
+            k.x + (Math.random() - 0.5) * 2.4,
+            0.4,
+            k.z + (Math.random() - 0.5) * 2.4,
+            (Math.random() - 0.5) * 6,
+            5 + Math.random() * 5,
+            (Math.random() - 0.5) * 6,
+            '#bdf9ff',
+            0.85,
+            0.28
+          );
+        }
+      }
     }
 
     // Remove visuals for disconnected/left players
@@ -3052,6 +3656,7 @@ export class KartRenderer3D {
         }
         let hitSolid = false;
         for (const s of this.mapDef.solids) {
+          if (!window.KartPhysics.isSolidActive(s, this.mapDef)) continue;
           if (
             tx >= s.x0 - 0.8 && tx <= s.x1 + 0.8 &&
             tz >= s.z0 - 0.8 && tz <= s.z1 + 0.8 &&
@@ -3118,38 +3723,56 @@ export class KartRenderer3D {
     const mw = this.minimapCanvas.width;
     const mh = this.minimapCanvas.height;
     const map = this.mapDef;
-    const toMx = (x) => ((x + map.halfW) / (map.halfW * 2)) * (mw - 12) + 6;
-    const toMz = (z) => ((z + map.halfD) / (map.halfD * 2)) * (mh - 12) + 6;
-    const scX = (mw - 12) / (map.halfW * 2);
-    const scZ = (mh - 12) / (map.halfD * 2);
+    const sc = Math.min((mw - 12) / (map.halfW * 2), (mh - 12) / (map.halfD * 2));
+    const scX = sc;
+    const scZ = sc;
+    const toMx = (x) => mw / 2 + x * sc;
+    const toMz = (z) => mh / 2 + z * sc;
 
     ctx.clearRect(0, 0, mw, mh);
     ctx.fillStyle = map.wallColor || '#0e2813';
     ctx.fillRect(0, 0, mw, mh);
 
-    // Lower arena footprint matching theme palette & oval or rounded outer corners
-    const mcr = (map.cornerRadius || 0) * scX;
+    // Lower arena footprint matching true shape & theme palette
+    const rxPx = map.halfW * sc;
+    const rzPx = map.halfD * sc;
+    const mcr = (map.cornerRadius || 0) * sc;
     ctx.fillStyle = map.groundA || '#1f5a2a';
     if (map.shape === 'oval') {
       ctx.beginPath();
-      ctx.ellipse(mw / 2, mh / 2, (mw - 12) / 2, (mh - 12) / 2, 0, 0, Math.PI * 2);
+      ctx.ellipse(mw / 2, mh / 2, rxPx, rzPx, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(225, 252, 180, 0.25)';
-      ctx.lineWidth = Math.max(4, (mw - 12) * 0.14);
+      ctx.strokeStyle = 'rgba(225, 252, 180, 0.24)';
+      ctx.lineWidth = Math.max(3, rxPx * 0.14);
       ctx.beginPath();
-      ctx.ellipse(mw / 2, mh / 2, (mw - 12) * 0.38, (mh - 12) * 0.38, 0, 0, Math.PI * 2);
+      ctx.ellipse(mw / 2, mh / 2, rxPx * 0.78, rzPx * 0.78, 0, 0, Math.PI * 2);
       ctx.stroke();
     } else if (mcr > 1) {
       ctx.beginPath();
-      ctx.roundRect(6, 6, mw - 12, mh - 12, mcr);
+      ctx.roundRect(mw / 2 - rxPx, mh / 2 - rzPx, rxPx * 2, rzPx * 2, mcr);
       ctx.fill();
     } else {
-      ctx.fillRect(6, 6, mw - 12, mh - 12);
+      ctx.fillRect(mw / 2 - rxPx, mh / 2 - rzPx, rxPx * 2, rzPx * 2);
     }
 
-    // Upper plateaus, circular plazas (with outer hill apron), landmarks & bridge
+    // Central Oasis Pond / Central Lava Lake on minimap
+    if (map.pond) {
+      ctx.fillStyle = '#1fb9d4';
+      ctx.beginPath();
+      ctx.arc(toMx(map.pond.x || 0), toMz(map.pond.z || 0), map.pond.r * sc, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (map.lavaLake) {
+      ctx.fillStyle = '#ff4818';
+      ctx.beginPath();
+      ctx.arc(toMx(map.lavaLake.x || 0), toMz(map.lavaLake.z || 0), map.lavaLake.r * sc, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Upper plateaus, circular plazas (with outer hill apron), active hedges, landmarks & bridge
     for (const s of map.solids) {
       if (s.kind === 'rail') continue;
+      if (s.shiftGroup !== undefined && !window.KartPhysics.isSolidActive(s, map)) continue;
       if (s.shape === 'circle' && s.kind === 'plateau') {
         const sw = s.skirtW || window.KartPhysics.HILL_SKIRT_W;
         ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
@@ -3159,13 +3782,15 @@ export class KartRenderer3D {
       }
       ctx.fillStyle = s.kind === 'bridge' || s.kind === 'tunnel_roof'
         ? (map.deckColor || '#5dc742')
-        : s.kind === 'plateau'
-          ? (map.groundB || '#43a339')
-          : s.kind === 'landmark'
-            ? (map.trimColor || '#ffd447')
-            : s.kind === 'pillar'
-              ? (map.bridgeColor || '#9c7853')
-              : (map.trimColor || '#d98a38');
+        : s.kind === 'hedge'
+          ? (s.shiftGroup !== undefined ? '#74ec44' : '#2a8f3d')
+          : s.kind === 'plateau'
+            ? (map.groundB || '#43a339')
+            : s.kind === 'landmark'
+              ? (map.trimColor || '#ffd447')
+              : s.kind === 'pillar'
+                ? (map.bridgeColor || '#9c7853')
+                : (map.trimColor || '#d98a38');
       if (s.shape === 'circle') {
         ctx.beginPath();
         ctx.ellipse(toMx(s.cx), toMz(s.cz), s.r * scX, s.r * scZ, 0, 0, Math.PI * 2);
@@ -3305,7 +3930,7 @@ export class HomeKartPreview {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.setSize(canvas.width, canvas.height, false);
 
     const hemi = new THREE.HemisphereLight('#ffffff', '#2d7bf4', 1.35);

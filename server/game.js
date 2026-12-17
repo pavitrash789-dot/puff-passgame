@@ -35,7 +35,7 @@ class GameSimulation {
     this.elapsed = 0;
     this.timeRemaining = Math.max(60, gameTimeMinutes * 60);
 
-    this.mapDef = KartPhysics.getMap(mapId);
+    this.mapDef = { ...KartPhysics.getMap(mapId), activeHedgeGroup: 0 };
     this.mapId = this.mapDef.id;
 
     this.nextEntityId = 1;
@@ -43,6 +43,8 @@ class GameSimulation {
     this.players = new Map();
     this.projectiles = [];
     this.mines = [];
+    this.lavaBombs = [];
+    this.lavaBombTimer = 1.6;
     this.events = [];
 
     this.boxes = [];
@@ -51,7 +53,7 @@ class GameSimulation {
     this.forceFullNext = true;
     this.lastKartSnap = new Map();
     this.lastBoxesSig = '';
-    this.lastMetaSnap = { ph: null, mp: null, cd: null, tl: null, hadPr: false, hadMn: false };
+    this.lastMetaSnap = { ph: null, mp: null, cd: null, tl: null, hs: 0, hadPr: false, hadMn: false, hadLb: false };
     this.botSolids = (this.mapDef.solids || []).filter((s) => s.kind !== 'rail');
 
     const spawns = this.mapDef.spawns;
@@ -140,7 +142,7 @@ class GameSimulation {
         }
         continue;
       }
-      if (s.kind === 'block' || s.kind === 'pillar' || s.kind === 'rail') {
+      if (s.kind === 'block' || s.kind === 'pillar' || s.kind === 'rail' || s.kind === 'hedge') {
         if (x >= s.x0 - 4.5 && x <= s.x1 + 4.5 && z >= s.z0 - 4.5 && z <= s.z1 + 4.5) {
           return false;
         }
@@ -404,31 +406,6 @@ class GameSimulation {
     return this.fireKartWeapon(k);
   }
 
-  findAutoAimTarget(shooter, maxRange = 98) {
-    const fx = -Math.sin(shooter.yaw);
-    const fz = -Math.cos(shooter.yaw);
-    const maxR2 = maxRange * maxRange;
-    let best = null;
-    let bestScore = Infinity;
-
-    for (const other of this.players.values()) {
-      if (other.id === shooter.id || !other.connected || other.respawnTimer > 0 || other.spawnInvuln > 0) continue;
-      const dx = other.x - shooter.x;
-      const dz = other.z - shooter.z;
-      const d2 = dx * dx + dz * dz;
-      if (d2 > maxR2) continue;
-      const d = Math.sqrt(d2) || 1;
-      const fwdDot = (fx * dx + fz * dz) / d;
-      // Prefer targets in front cone, while gently allowing nearby flanking targets
-      const score = d * (1.32 - 0.52 * fwdDot);
-      if (score < bestScore) {
-        bestScore = score;
-        best = other;
-      }
-    }
-    return best;
-  }
-
   fireKartWeapon(k) {
     if (!k.weaponId || k.weaponAmmo <= 0 || k.fireCooldown > 0 || k.equipLockTimer > 0) return false;
     const wDef = KartPhysics.WEAPONS_3D.find((w) => w.id === k.weaponId);
@@ -437,58 +414,55 @@ class GameSimulation {
     k.fireCooldown = wDef.cooldown;
     k.weaponAmmo -= 1;
 
-    const target = this.findAutoAimTarget(
-      k,
-      wDef.id === 'hammer' ? 22 : wDef.id === 'glove' ? 56 : wDef.id === 'puff_rocket' ? 112 : 102
-    );
+    // Front-only firing strictly along kart facing yaw (bots add small aim noise so they can miss)
     let aimYaw = k.yaw;
-    if (target && wDef.id !== 'hammer') {
-      aimYaw = Math.atan2(-(target.x - k.x), -(target.z - k.z));
-    }
-    if (wDef.id === 'puff_rocket' && k.isBot) {
-      // Bots aim with a slight random error so they can miss sometimes
-      aimYaw += (Math.random() - 0.5) * 0.28;
+    if (k.isBot) {
+      aimYaw += (Math.random() - 0.5) * 0.2;
     }
     const fx = -Math.sin(aimYaw);
     const fz = -Math.cos(aimYaw);
+    const pitchSin = Math.sin(k.pitch || 0);
 
     if (wDef.id === 'disco') {
+      // Short forward arc bomb bounce (no target seeking)
       this.projectiles.push({
         id: this.nextEntityId++,
         ownerId: k.id,
         colorIndex: k.colorIndex,
         kind: 'disco',
         x: k.x + fx * 3.2,
-        y: k.y + 1.4,
+        y: k.y + 1.5,
         z: k.z + fz * 3.2,
-        vx: fx * 64,
-        vy: 12,
-        vz: fz * 64,
+        vx: fx * 54,
+        vy: 16 + pitchSin * 20,
+        vz: fz * 54,
         yaw: aimYaw,
-        life: 3.6,
-        bounces: 5,
-        targetId: target ? target.id : null
+        life: 2.6,
+        bounces: 3,
+        targetId: null
       });
       this.events.push(['fire', k.id, 0]);
     } else if (wDef.id === 'bees') {
+      // Straight-flying swarm bolt out the front
       this.projectiles.push({
         id: this.nextEntityId++,
         ownerId: k.id,
         colorIndex: k.colorIndex,
         kind: 'bees',
-        x: k.x + fx * 3.0,
-        y: k.y + 1.6,
-        z: k.z + fz * 3.0,
-        vx: fx * 50,
-        vy: 0,
-        vz: fz * 50,
+        x: k.x + fx * 3.2,
+        y: k.y + 1.55,
+        z: k.z + fz * 3.2,
+        vx: fx * 72,
+        vy: pitchSin * 72,
+        vz: fz * 72,
         yaw: aimYaw,
-        life: 3.8,
+        life: 2.2,
         bounces: 0,
-        targetId: target ? target.id : null
+        targetId: null
       });
       this.events.push(['fire', k.id, 1]);
     } else if (wDef.id === 'glove') {
+      // Straight high-speed spring punch out the front
       this.projectiles.push({
         id: this.nextEntityId++,
         ownerId: k.id,
@@ -497,79 +471,78 @@ class GameSimulation {
         x: k.x + fx * 3.4,
         y: k.y + 1.4,
         z: k.z + fz * 3.4,
-        vx: fx * 86,
-        vy: 0,
-        vz: fz * 86,
+        vx: fx * 94,
+        vy: pitchSin * 94,
+        vz: fz * 94,
         yaw: aimYaw,
-        life: 0.56,
+        life: 0.62,
         bounces: 0,
-        targetId: target ? target.id : null
+        targetId: null
       });
       this.events.push(['fire', k.id, 2]);
     } else if (wDef.id === 'cloud') {
-      const tx = target ? target.x : k.x + fx * 26;
-      const ty = (target ? target.y : k.y) + 6.8;
-      const tz = target ? target.z : k.z + fz * 26;
+      // Drifts straight ahead out of the front and zaps below after ~0.95s
       this.projectiles.push({
         id: this.nextEntityId++,
         ownerId: k.id,
         colorIndex: k.colorIndex,
         kind: 'cloud',
-        x: tx,
-        y: ty,
-        z: tz,
-        vx: 0,
+        x: k.x + fx * 6.0,
+        y: k.y + 6.8,
+        z: k.z + fz * 6.0,
+        vx: fx * 42,
         vy: 0,
-        vz: 0,
-        yaw: 0,
-        life: 1.25,
+        vz: fz * 42,
+        yaw: aimYaw,
+        life: 0.95,
         bounces: 0,
-        targetId: target ? target.id : null
+        targetId: null
       });
       this.events.push(['fire', k.id, 3]);
     } else if (wDef.id === 'freeze') {
+      // Straight ice orb shot out the front
       this.projectiles.push({
         id: this.nextEntityId++,
         ownerId: k.id,
         colorIndex: k.colorIndex,
         kind: 'freeze',
         x: k.x + fx * 3.2,
-        y: k.y + 1.4,
+        y: k.y + 1.45,
         z: k.z + fz * 3.2,
-        vx: fx * 66,
-        vy: 0,
-        vz: fz * 66,
+        vx: fx * 76,
+        vy: pitchSin * 76,
+        vz: fz * 76,
         yaw: aimYaw,
-        life: 2.6,
+        life: 2.2,
         bounces: 0,
-        targetId: target ? target.id : null
+        targetId: null
       });
       this.events.push(['fire', k.id, 4]);
     } else if (wDef.id === 'hammer') {
-      const smashRad = 18.5;
+      // Front-biased melee slam
+      const smashCx = k.x + fx * 6.5;
+      const smashCz = k.z + fz * 6.5;
+      const smashRad = 15.5;
       const r2 = smashRad * smashRad;
       this.events.push(['fire', k.id, 5]);
-      this.events.push(['hammer', round2(k.x), round2(k.y + 1.0), round2(k.z), smashRad]);
+      this.events.push(['hammer', round2(smashCx), round2(k.y + 1.0), round2(smashCz), smashRad]);
       for (const victim of this.players.values()) {
         if (victim.id === k.id || !victim.connected || victim.respawnTimer > 0) continue;
-        const dx = victim.x - k.x;
+        const dx = victim.x - smashCx;
         const dy = victim.y - k.y;
-        const dz = victim.z - k.z;
+        const dz = victim.z - smashCz;
         const d2 = dx * dx + dz * dz;
         if (d2 <= r2 && Math.abs(dy) < 6.5) {
-          const d = Math.hypot(dx, dz) || 1;
-          this.applyDamage(victim, 100, k.id, 5, (dx / d) * 48, (dz / d) * 48);
+          const d = Math.hypot(victim.x - k.x, victim.z - k.z) || 1;
+          const kx = (victim.x - k.x) / d;
+          const kz = (victim.z - k.z) / d;
+          this.applyDamage(victim, 100, k.id, 5, kx * 50, kz * 50);
           victim.vy = Math.max(victim.vy, 24);
         }
       }
     } else if (wDef.id === 'puff_rocket') {
-      const botMiss = k.isBot && Math.random() < 0.35;
       const launchY = k.y + 1.65;
-      let initVy = Math.sin(k.pitch || 0) * 44;
-      if (!botMiss && target) {
-        const horizD = Math.max(8, Math.hypot(target.x - k.x, target.z - k.z));
-        initVy = ((target.y + 1.45 - launchY) / horizD) * 44;
-      }
+      const initSpeed = 50;
       this.projectiles.push({
         id: this.nextEntityId++,
         ownerId: k.id,
@@ -578,16 +551,32 @@ class GameSimulation {
         x: k.x + fx * 3.4,
         y: launchY,
         z: k.z + fz * 3.4,
-        vx: fx * 44,
-        vy: initVy,
-        vz: fz * 44,
-        speed: 44,
+        vx: fx * initSpeed,
+        vy: pitchSin * initSpeed,
+        vz: fz * initSpeed,
+        dirX: fx,
+        dirY: pitchSin,
+        dirZ: fz,
+        speed: initSpeed,
         yaw: aimYaw,
         life: Number(config.PUFF_ROCKET_LIFETIME_S) || 4.0,
         bounces: 0,
-        targetId: (!botMiss && target) ? target.id : null
+        targetId: null
       });
       this.events.push(['fire', k.id, 6]);
+    } else if (wDef.id === 'mine') {
+      // Drop behind the kart
+      this.mines.push({
+        id: this.nextEntityId++,
+        ownerId: k.id,
+        colorIndex: k.colorIndex,
+        x: k.x - fx * 3.6,
+        y: k.y,
+        z: k.z - fz * 3.6,
+        armTimer: 0.45,
+        life: 24
+      });
+      this.events.push(['fire', k.id, 7]);
     }
 
     if (k.weaponAmmo <= 0) {
@@ -743,6 +732,7 @@ class GameSimulation {
     for (let i = 0; i < this.botSolids.length; i++) {
       const s = this.botSolids[i];
       if (s.kind === 'plateau') continue; // Smooth 360-degree drivable hills are climbable from any angle
+      if (s.shiftGroup !== undefined && s.shiftGroup !== this.mapDef.activeHedgeGroup) continue;
       if (y < s.y0 || y >= s.y1) continue;
       if (s.shape === 'circle') {
         const r = s.r + radius;
@@ -751,6 +741,16 @@ class GameSimulation {
         if (dx * dx + dz * dz <= r * r) return true;
       } else if (x + radius > s.x0 && x - radius < s.x1 && z + radius > s.z0 && z - radius < s.z1) {
         return true;
+      }
+    }
+    if (y < 2.2 && Array.isArray(map.zones)) {
+      for (let i = 0; i < map.zones.length; i++) {
+        const z = map.zones[i];
+        if (z.type !== 'hazard') continue;
+        const hr = z.r + radius + 2.5;
+        const dx = x - z.x;
+        const dz = z - z.z;
+        if (dx * dx + dz * dz <= hr * hr) return true;
       }
     }
     return false;
@@ -793,8 +793,9 @@ class GameSimulation {
       const dx = other.x - bot.x;
       const dz = other.z - bot.z;
       const d2 = dx * dx + dz * dz;
-      if (d2 < nearestRivalD2) {
-        nearestRivalD2 = d2;
+      const invulnPenalty = other.spawnInvuln > 0 ? 18000 : 0;
+      if (d2 + invulnPenalty < nearestRivalD2) {
+        nearestRivalD2 = d2 + invulnPenalty;
         nearestRival = other;
       }
     }
@@ -826,8 +827,9 @@ class GameSimulation {
       }
 
       if (!hasGoal && nearestRival) {
-        tx = nearestRival.x;
-        tz = nearestRival.z;
+        // Steer directly toward rival (with slight lead) so bots manually line up front shots
+        tx = nearestRival.x + (nearestRival.vx || 0) * 0.25;
+        tz = nearestRival.z + (nearestRival.vz || 0) * 0.25;
         hasGoal = true;
       }
 
@@ -835,7 +837,7 @@ class GameSimulation {
       const dz = tz - bot.z;
       const dist = Math.hypot(dx, dz) || 1;
       const rightDot = (rx * dx + rz * dz) / dist;
-      let steer = clamp(-rightDot * 2.1, -1, 1);
+      let steer = clamp(-rightDot * 2.2, -1, 1);
 
       const probeX = bot.x + fx * 11;
       const probeZ = bot.z + fz * 11;
@@ -857,16 +859,21 @@ class GameSimulation {
     bot.input.jump = false;
     bot.input.fire = false;
 
-    // Smart weapon usage for new easy auto-aim weapons
+    // Manual front-aim weapon firing: only shoot when bot nose points closely at rival
     if (bot.weaponId && bot.weaponAmmo > 0 && bot.equipLockTimer <= 0 && nearestRival && nearestRival.spawnInvuln <= 0) {
-      const rDist = Math.sqrt(nearestRivalD2);
+      const rdx = nearestRival.x - bot.x;
+      const rdz = nearestRival.z - bot.z;
+      const rDist = Math.hypot(rdx, rdz) || 1;
+      const fwdDot = (fx * rdx + fz * rdz) / rDist;
       const sameHeight = Math.abs(nearestRival.y - bot.y) < 6.0;
 
       if (bot.weaponId === 'hammer') {
-        if (sameHeight && rDist < 17) bot.input.fire = true;
+        if (sameHeight && rDist < 17.5 && fwdDot > 0.25) bot.input.fire = true;
       } else if (bot.weaponId === 'glove') {
-        if (sameHeight && rDist < 42) bot.input.fire = true;
-      } else if (rDist < 96) {
+        if (sameHeight && rDist < 42 && fwdDot > 0.88) bot.input.fire = true;
+      } else if (bot.weaponId === 'cloud' || bot.weaponId === 'disco') {
+        if (rDist < 54 && fwdDot > 0.86) bot.input.fire = true;
+      } else if (rDist < 88 && fwdDot > 0.90) {
         bot.input.fire = true;
       }
     }
@@ -935,15 +942,7 @@ class GameSimulation {
         }
       }
 
-      if (k.weaponId && k.weaponAmmo > 0 && k.equipLockTimer <= 0 && k.respawnTimer <= 0) {
-        const lkTgt = this.findAutoAimTarget(
-          k,
-          k.weaponId === 'hammer' ? 22 : k.weaponId === 'glove' ? 56 : k.weaponId === 'puff_rocket' ? 112 : 102
-        );
-        k.lockTargetId = lkTgt ? lkTgt.id : '';
-      } else {
-        k.lockTargetId = '';
-      }
+      k.lockTargetId = '';
 
       if (k.isBot) {
         this.updateBotInput(k, dt);
@@ -1137,76 +1136,40 @@ class GameSimulation {
       p.life -= dt;
 
       if (p.kind === 'cloud') {
-        const tgt = p.targetId ? this.players.get(p.targetId) : null;
-        if (tgt && tgt.connected && tgt.respawnTimer <= 0) {
-          p.x += (tgt.x - p.x) * Math.min(1, dt * 8);
-          p.y += ((tgt.y + 6.8) - p.y) * Math.min(1, dt * 8);
-          p.z += (tgt.z - p.z) * Math.min(1, dt * 8);
+        // Drifts straight ahead out the front inside the arena boundary and zaps below after ~0.95s
+        const nx = p.x + (p.vx || 0) * dt;
+        const nz = p.z + (p.vz || 0) * dt;
+        if (!KartPhysics.isPointOutsideArena(this.mapDef, nx, nz, 4.0)) {
+          p.x = nx;
+          p.z = nz;
         }
         p.yaw += dt * 3;
         if (p.life <= 0) {
           const strikeY = KartPhysics.getSupportY(this.mapDef, p.x, p.y, p.z);
           this.events.push(['zap', round2(p.x), round2(strikeY), round2(p.z)]);
-          this.detonateExplosion(p.x, strikeY + 1.0, p.z, 9.5, 50, p.ownerId, 3);
+          this.detonateExplosion(p.x, strikeY + 1.0, p.z, 10.5, 55, p.ownerId, 3);
           this.projectiles.splice(i, 1);
         }
         continue;
       }
 
-      if (p.kind === 'bees' || p.kind === 'freeze') {
-        let tgt = p.targetId ? this.players.get(p.targetId) : null;
-        if (!tgt || !tgt.connected || tgt.respawnTimer > 0) {
-          tgt = null;
-          let minD2 = 110 * 110;
-          for (const k of aliveKarts) {
-            if (k.id === p.ownerId || k.spawnInvuln > 0) continue;
-            const d2 = (k.x - p.x) ** 2 + (k.z - p.z) ** 2;
-            if (d2 < minD2) { minD2 = d2; tgt = k; }
-          }
-          p.targetId = tgt ? tgt.id : null;
-        }
-        if (tgt) {
-          const speed = p.kind === 'bees' ? 50 : 66;
-          const turnGain = p.kind === 'bees' ? 6.5 : 3.2;
-          const dx = tgt.x - p.x;
-          const dy = (tgt.y + 1.3) - p.y;
-          const dz = tgt.z - p.z;
-          const len = Math.hypot(dx, dy, dz) || 1;
-          const tvx = (dx / len) * speed;
-          const tvy = (dy / len) * speed;
-          const tvz = (dz / len) * speed;
-          p.vx += (tvx - p.vx) * Math.min(1, dt * turnGain);
-          p.vy += (tvy - p.vy) * Math.min(1, dt * turnGain);
-          p.vz += (tvz - p.vz) * Math.min(1, dt * turnGain);
-          p.yaw = Math.atan2(-p.vx, -p.vz);
-        }
-      } else if (p.kind === 'puff_rocket') {
-        // Accelerates as it travels and turns gently toward its locked target
-        p.speed = Math.min(92, (p.speed || 44) + 34 * dt);
-        const tgt = p.targetId ? this.players.get(p.targetId) : null;
-        if (tgt && tgt.connected && tgt.respawnTimer <= 0) {
-          const dx = tgt.x - p.x;
-          const dy = (tgt.y + 1.45) - p.y;
-          const dz = tgt.z - p.z;
-          const dist = Math.hypot(dx, dy, dz) || 1;
-          const curHoriz = Math.hypot(p.vx, p.vz) || 1;
-          const desiredVx = (dx / dist) * p.speed;
-          const desiredVy = (dy / dist) * p.speed;
-          const desiredVz = (dz / dist) * p.speed;
-          const turnRate = Math.min(1, dt * 2.1);
-          const nx = (p.vx / curHoriz) * p.speed + (desiredVx - (p.vx / curHoriz) * p.speed) * turnRate;
-          const nz = (p.vz / curHoriz) * p.speed + (desiredVz - (p.vz / curHoriz) * p.speed) * turnRate;
-          p.vx = nx;
-          p.vz = nz;
-          p.vy = (p.vy || 0) + (desiredVy - (p.vy || 0)) * turnRate;
+      if (p.kind === 'puff_rocket') {
+        // Accelerates strictly straight ahead (zero homing)
+        p.speed = Math.min(98, (p.speed || 50) + 34 * dt);
+        if (typeof p.dirX === 'number' && typeof p.dirZ === 'number') {
+          p.vx = p.dirX * p.speed;
+          p.vy = (p.dirY || 0) * p.speed;
+          p.vz = p.dirZ * p.speed;
         } else {
-          const h = Math.hypot(p.vx, p.vz) || 1;
-          p.vx = (p.vx / h) * p.speed;
-          p.vz = (p.vz / h) * p.speed;
+          const curMag = Math.hypot(p.vx, p.vy || 0, p.vz) || 1;
+          p.vx = (p.vx / curMag) * p.speed;
+          p.vy = ((p.vy || 0) / curMag) * p.speed;
+          p.vz = (p.vz / curMag) * p.speed;
         }
         p.yaw = Math.atan2(-p.vx, -p.vz);
       } else if (p.kind === 'disco') {
-        p.vy -= 42 * dt;
+        // Short parabolic arc gravity (zero homing)
+        p.vy -= 48 * dt;
       }
 
       p.x += p.vx * dt;
@@ -1216,39 +1179,24 @@ class GameSimulation {
       if (p.kind === 'disco') {
         p.yaw += dt * 7;
         const floorY = KartPhysics.getSupportY(this.mapDef, p.x, p.y, p.z) + 1.1;
-        let bounced = false;
         if (p.y <= floorY) {
           p.y = floorY;
-          p.vy = Math.max(18, Math.abs(p.vy) * 0.85);
-          bounced = true;
-        }
-        if (KartPhysics.isPointSolid3D(this.mapDef, p.x, p.y, p.z, 0.7)) {
           if (p.bounces > 0) {
+            p.vy = Math.max(11, Math.abs(p.vy) * 0.54);
             p.bounces -= 1;
-            p.vx = -p.vx * 0.9;
-            p.vz = -p.vz * 0.9;
-            p.x += p.vx * dt * 2;
-            p.z += p.vz * dt * 2;
-            bounced = true;
           } else {
             p.life = 0;
           }
         }
-        if (bounced) {
-          // Redirect gently toward nearest enemy on bounce
-          let nearest = null;
-          let minD2 = 125 * 125;
-          for (const k of aliveKarts) {
-            if (k.id === p.ownerId || k.spawnInvuln > 0) continue;
-            const d2 = (k.x - p.x) ** 2 + (k.z - p.z) ** 2;
-            if (d2 < minD2) { minD2 = d2; nearest = k; }
-          }
-          if (nearest) {
-            const dx = nearest.x - p.x;
-            const dz = nearest.z - p.z;
-            const d = Math.hypot(dx, dz) || 1;
-            p.vx = (dx / d) * 64;
-            p.vz = (dz / d) * 64;
+        if (KartPhysics.isPointSolid3D(this.mapDef, p.x, p.y, p.z, 0.7)) {
+          if (p.bounces > 0) {
+            p.bounces -= 1;
+            p.vx = -p.vx * 0.85;
+            p.vz = -p.vz * 0.85;
+            p.x += p.vx * dt * 2;
+            p.z += p.vz * dt * 2;
+          } else {
+            p.life = 0;
           }
         }
       }
@@ -1271,18 +1219,18 @@ class GameSimulation {
       if (hitKart) {
         const spd = Math.hypot(p.vx, p.vz) || 1;
         if (p.kind === 'disco') {
-          this.detonateExplosion(p.x, p.y, p.z, 9.5, 50, p.ownerId, 0);
+          this.detonateExplosion(p.x, p.y, p.z, 10.5, 55, p.ownerId, 0);
         } else if (p.kind === 'bees') {
-          this.applyDamage(hitKart, 50, p.ownerId, 1, (p.vx / spd) * 18, (p.vz / spd) * 18);
-          this.events.push(['exp', round2(p.x), round2(p.y), round2(p.z), 6]);
+          this.applyDamage(hitKart, 55, p.ownerId, 1, (p.vx / spd) * 22, (p.vz / spd) * 22);
+          this.events.push(['exp', round2(p.x), round2(p.y), round2(p.z), 6.5]);
         } else if (p.kind === 'glove') {
-          this.applyDamage(hitKart, 50, p.ownerId, 2, (p.vx / spd) * 68, (p.vz / spd) * 68);
-          if (hitKart.spawnInvuln <= 0) hitKart.vy = Math.max(hitKart.vy, 25);
+          this.applyDamage(hitKart, 58, p.ownerId, 2, (p.vx / spd) * 70, (p.vz / spd) * 70);
+          if (hitKart.spawnInvuln <= 0) hitKart.vy = Math.max(hitKart.vy, 26);
           this.events.push(['glove', round2(p.x), round2(p.y), round2(p.z)]);
         } else if (p.kind === 'freeze') {
-          this.applyDamage(hitKart, 50, p.ownerId, 4, (p.vx / spd) * 10, (p.vz / spd) * 10);
+          this.applyDamage(hitKart, 52, p.ownerId, 4, (p.vx / spd) * 14, (p.vz / spd) * 14);
           if (hitKart.respawnTimer <= 0 && hitKart.spawnInvuln <= 0 && hitKart.shieldHp <= 0) {
-            hitKart.freezeTimer = 2.0;
+            hitKart.freezeTimer = 2.2;
             hitKart.boostTimer = 0;
             this.events.push(['freeze', hitKart.id, round2(hitKart.x), round2(hitKart.y + 1.2), round2(hitKart.z)]);
           }
@@ -1296,10 +1244,12 @@ class GameSimulation {
       // Wall / ramp / ground / solid / expiry check
       const groundH = p.kind === 'puff_rocket' ? KartPhysics.getSupportY(this.mapDef, p.x, p.y + 0.6, p.z) : -99;
       const hitGroundOrRamp = p.kind === 'puff_rocket' && p.y <= groundH + 0.35;
-      const hitWall = p.kind !== 'disco' && p.kind !== 'bees' && (hitGroundOrRamp || KartPhysics.isPointSolid3D(this.mapDef, p.x, p.y, p.z, 0.55));
+      const hitWall = p.kind !== 'disco' && (hitGroundOrRamp || KartPhysics.isPointSolid3D(this.mapDef, p.x, p.y, p.z, 0.55));
       if (p.life <= 0 || hitWall) {
         if (p.kind === 'disco') {
-          this.detonateExplosion(p.x, p.y, p.z, 9.5, 50, p.ownerId, 0);
+          this.detonateExplosion(p.x, p.y, p.z, 10.5, 55, p.ownerId, 0);
+        } else if (hitWall && (p.kind === 'bees' || p.kind === 'glove')) {
+          this.events.push(['exp', round2(p.x), round2(p.y), round2(p.z), 4.5]);
         } else if (p.kind === 'freeze') {
           this.events.push(['freeze', '', round2(p.x), round2(p.y), round2(p.z)]);
         } else if (p.kind === 'puff_rocket') {
@@ -1331,6 +1281,49 @@ class GameSimulation {
           this.detonateExplosion(m.x, m.y + 0.8, m.z, 11.5, 52, m.ownerId, 2);
           this.mines.splice(i, 1);
           break;
+        }
+      }
+    }
+
+    // 6. Map-specific server hazards & events
+    // Mushroom Hedge: hedges shift cleanly every 60 seconds
+    if (this.mapId === 'maze') {
+      const wantGroup = Math.floor(this.elapsed / 60) % 2;
+      if (wantGroup !== this.mapDef.activeHedgeGroup) {
+        this.mapDef.activeHedgeGroup = wantGroup;
+        this.events.push(['hedge_shift', wantGroup]);
+      }
+    }
+
+    // Magma Crater: erupting lava bombs with clear 1.45s ground warning circles
+    if (this.mapId === 'volcano') {
+      for (let i = this.lavaBombs.length - 1; i >= 0; i--) {
+        const b = this.lavaBombs[i];
+        b.timer -= dt;
+        if (b.timer <= 0) {
+          this.detonateExplosion(b.x, b.y + 0.6, b.z, b.r, 24, null, -1);
+          this.lavaBombs.splice(i, 1);
+        }
+      }
+      this.lavaBombTimer -= dt;
+      if (this.lavaBombTimer <= 0 && this.lavaBombs.length < 2) {
+        this.lavaBombTimer = 2.6 + Math.random() * 1.1;
+        const ang = Math.random() * Math.PI * 2;
+        const rad = 76 + Math.random() * 64;
+        const bx = round2(Math.cos(ang) * rad);
+        const bz = round2(Math.sin(ang) * rad);
+        const by = round2(KartPhysics.getSupportY(this.mapDef, bx, 10, bz));
+        const safeFromHeal = !(Math.hypot(bx, bz + 126) < 20);
+        if (!KartPhysics.isPointOutsideArena(this.mapDef, bx, bz, 12) && safeFromHeal) {
+          this.lavaBombs.push({
+            id: this.nextEntityId++,
+            x: bx,
+            y: by,
+            z: bz,
+            timer: 1.45,
+            maxTimer: 1.45,
+            r: 9.5
+          });
         }
       }
     }
@@ -1430,6 +1423,16 @@ class GameSimulation {
       m.colorIndex
     ]);
 
+    const lavaBombsArr = this.lavaBombs.map((b) => [
+      b.id,
+      b.x,
+      b.y,
+      b.z,
+      round2(1 - b.timer / b.maxTimer),
+      b.r
+    ]);
+    const hedgeState = this.mapDef.activeHedgeGroup || 0;
+
     const ev = this.events;
     this.events = [];
 
@@ -1446,10 +1449,12 @@ class GameSimulation {
       snap.mp = this.mapId;
       snap.cd = cdVal;
       snap.tl = tlVal;
+      snap.hs = hedgeState;
       snap.k = kartsArr;
       snap.bx = boxesArr;
       snap.pr = projArr;
       snap.mn = minesArr;
+      if (lavaBombsArr.length > 0) snap.lb = lavaBombsArr;
       snap.ev = ev;
     } else {
       snap.d = 1;
@@ -1457,10 +1462,12 @@ class GameSimulation {
       if (this.mapId !== this.lastMetaSnap.mp) snap.mp = this.mapId;
       if (cdVal !== this.lastMetaSnap.cd) snap.cd = cdVal;
       if (tlVal !== this.lastMetaSnap.tl) snap.tl = tlVal;
+      if (hedgeState !== this.lastMetaSnap.hs) snap.hs = hedgeState;
       if (kartsArr.length > 0) snap.k = kartsArr;
       if (sendBoxes) snap.bx = boxesArr;
       if (projArr.length > 0 || this.lastMetaSnap.hadPr) snap.pr = projArr;
       if (minesArr.length > 0 || this.lastMetaSnap.hadMn) snap.mn = minesArr;
+      if (lavaBombsArr.length > 0 || this.lastMetaSnap.hadLb) snap.lb = lavaBombsArr;
       if (ev.length > 0) snap.ev = ev;
     }
 
@@ -1468,8 +1475,10 @@ class GameSimulation {
     this.lastMetaSnap.mp = this.mapId;
     this.lastMetaSnap.cd = cdVal;
     this.lastMetaSnap.tl = tlVal;
+    this.lastMetaSnap.hs = hedgeState;
     this.lastMetaSnap.hadPr = projArr.length > 0;
     this.lastMetaSnap.hadMn = minesArr.length > 0;
+    this.lastMetaSnap.hadLb = lavaBombsArr.length > 0;
 
     return snap;
   }

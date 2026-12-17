@@ -50,10 +50,10 @@
       id: 'grove',
       name: 'Emerald Sunburst',
       shape: 'oval',
-      halfW: 175,
-      halfD: 128,
+      halfW: 160,
+      halfD: 160,
       cornerRadius: 0,
-      deckY: 7.5,
+      deckY: 8.5,
       skyTop: '#26a9e0',
       skyBottom: '#c2f59e',
       fogColor: '#90dc8b',
@@ -67,53 +67,57 @@
       trimColor: '#ffd447',
       scenery: 'trees',
       solids: [
-        // Elevated Circular Central Sunburst Plaza (smooth 360-degree disc, no corners or dead ends)
-        { shape: 'circle', cx: 0, cz: 0, r: 44, y0: 0, y1: 7.5, kind: 'plateau' },
-        // Fun Centre Landmark: Emerald Sunburst Golden Totem (smooth round column on plaza)
-        { shape: 'circle', cx: 0, cz: 0, r: 7.5, y0: 7.5, y1: 21, kind: 'landmark' }
+        // Level 2 Centre Hill (360-degree smooth skate-skirt hill)
+        { shape: 'circle', cx: 0, cz: 0, r: 34, y0: 0, y1: 8.5, skirtW: 22, kind: 'plateau' },
+        // Center Golden Sunburst Totem on Hilltop
+        { shape: 'circle', cx: 0, cz: 0, r: 6.2, y0: 8.5, y1: 21.5, kind: 'landmark' },
+        // North & South Tunnel Overpasses (open East-West drive-through tunnels underneath, upper deck on top)
+        { x0: -48, x1: 48, z0: -116, z1: -76, y0: 7.1, y1: 8.5, cornerR: 16, kind: 'tunnel_roof' },
+        { x0: -48, x1: 48, z0: 76, z1: 116, y0: 7.1, y1: 8.5, cornerR: 16, kind: 'tunnel_roof' },
+        // Elevated Sky Bridges connecting Centre Hill to North & South Tunnel Overpasses
+        { x0: -12, x1: 12, z0: -78, z1: -32, y0: 7.2, y1: 8.5, cornerR: 4, kind: 'bridge' },
+        { x0: -12, x1: 12, z0: 32, z1: 78, y0: 7.2, y1: 8.5, cornerR: 4, kind: 'bridge' }
       ],
       ramps: [
-        // Wide smooth skate-park ramps climbing from West & East ring road up onto the Central Plaza
-        { x0: -82, x1: -40, z0: -14, z1: 14, dir: 'x+', yStart: 0, yEnd: 7.5, curve: 'skate' },
-        { x0: 40, x1: 82, z0: -14, z1: 14, dir: 'x-', yStart: 0, yEnd: 7.5, curve: 'skate' }
+        // Smooth curved-edge ramps climbing onto the North/South upper decks & Centre Hill
+        { x0: -22, x1: 22, z0: -146, z1: -114, dir: 'z+', yStart: 0, yEnd: 8.5, curve: 'skate', sideSkirtW: 14 },
+        { x0: -22, x1: 22, z0: 114, z1: 146, dir: 'z-', yStart: 0, yEnd: 8.5, curve: 'skate', sideSkirtW: 14 },
+        { x0: -82, x1: -32, z0: -14, z1: 14, dir: 'x+', yStart: 0, yEnd: 8.5, curve: 'skate', sideSkirtW: 16 },
+        { x0: 32, x1: 82, z0: -14, z1: 14, dir: 'x-', yStart: 0, yEnd: 8.5, curve: 'skate', sideSkirtW: 16 }
       ],
       jumpPads: [
-        // North & South launch pads clear of the smooth 18-unit plaza hill toe
-        { x: 0, y: 0, z: -71, r: 7.0, vy: 43, boostForward: 24 },
-        { x: 0, y: 0, z: 71, r: 7.0, vy: 43, boostForward: 24 }
+        { x: -104, y: 0, z: 42, r: 7.2, vy: 44, boostForward: 24 },
+        { x: 104, y: 0, z: -42, r: 7.2, vy: 44, boostForward: 24 },
+        { x: -78, y: 0, z: -64, r: 7.0, vy: 43, boostForward: 22 },
+        { x: 78, y: 0, z: 64, r: 7.0, vy: 43, boostForward: 22 }
       ],
       boostPads: [
-        // Fast Ring Road pads + 2 curved shortcut speed pads
-        { x: 0, y: 0, z: -102, r: 6.8 },
-        { x: 0, y: 0, z: 102, r: 6.8 },
-        { x: -138, y: 0, z: 0, r: 6.8 },
-        { x: 138, y: 0, z: 0, r: 6.8 },
-        { x: -72, y: 0, z: -62, r: 6.2 },
-        { x: 72, y: 0, z: 62, r: 6.2 },
-        { x: -24, y: 7.5, z: 0, r: 6.0 },
-        { x: 24, y: 7.5, z: 0, r: 6.0 }
+        { x: 0, y: 0, z: -96, r: 6.5 },
+        { x: 0, y: 0, z: 96, r: 6.5 },
+        { x: -134, y: 0, z: 0, r: 6.8 },
+        { x: 134, y: 0, z: 0, r: 6.8 },
+        { x: 0, y: 8.5, z: -55, r: 6.2 },
+        { x: 0, y: 8.5, z: 55, r: 6.2 },
+        { x: -22, y: 8.5, z: 0, r: 5.8 },
+        { x: 22, y: 8.5, z: 0, r: 5.8 }
       ],
       zones: [],
       spawns: [
-        { x: 0, y: 0, z: 92, yaw: 0 },
-        { x: 0, y: 0, z: -92, yaw: Math.PI },
-        { x: -124, y: 0, z: 0, yaw: -Math.PI / 2 },
-        { x: 124, y: 0, z: 0, yaw: Math.PI / 2 },
-        { x: 0, y: 7.5, z: 24, yaw: 0 }
+        { x: -92, y: 0, z: 96, yaw: -Math.PI / 4 },
+        { x: 92, y: 0, z: -96, yaw: (3 * Math.PI) / 4 },
+        { x: -130, y: 0, z: 0, yaw: -Math.PI / 2 },
+        { x: 130, y: 0, z: 0, yaw: Math.PI / 2 },
+        { x: 0, y: 8.5, z: 22, yaw: 0 }
       ],
       mysteryBoxes: [
-        { x: -24, y: 7.5, z: -16 },
-        { x: 24, y: 7.5, z: 16 },
-        { x: 0, y: 7.5, z: -26 },
-        { x: 0, y: 7.5, z: 26 },
-        { x: -104, y: 0, z: -56 },
-        { x: 104, y: 0, z: -56 },
-        { x: -104, y: 0, z: 56 },
-        { x: 104, y: 0, z: 56 },
-        { x: -140, y: 0, z: -32 },
-        { x: 140, y: 0, z: 32 },
-        { x: -58, y: 0, z: 86 },
-        { x: 58, y: 0, z: -86 }
+        { x: -20, y: 8.5, z: -14 },
+        { x: 20, y: 8.5, z: 14 },
+        { x: 0, y: 8.5, z: -96 },
+        { x: 0, y: 8.5, z: 96 },
+        { x: -102, y: 0, z: -56 },
+        { x: 102, y: 0, z: -56 },
+        { x: -102, y: 0, z: 56 },
+        { x: 102, y: 0, z: 56 }
       ]
     },
 
@@ -122,9 +126,10 @@
       name: 'Temple Oasis',
       shape: 'oval',
       halfW: 178,
-      halfD: 126,
+      halfD: 132,
       cornerRadius: 0,
-      deckY: 8.0,
+      deckY: 7.2,
+      pond: { x: 0, z: 0, r: 68 },
       skyTop: '#1f9de0',
       skyBottom: '#ffe3a8',
       fogColor: '#ebd094',
@@ -134,61 +139,69 @@
       deckColor: '#f0dc9e',
       wallColor: '#695534',
       sideColor: '#9e854c',
+      bridgeColor: '#c2ab6d',
       trimColor: '#5ce6a0',
       scenery: 'obelisks',
       solids: [
-        // Elevated Circular Sun-Temple Plaza
-        { shape: 'circle', cx: 0, cz: 0, r: 44, y0: 0, y1: 8.0, kind: 'plateau' },
-        // Center Oasis Sun Obelisk Landmark
-        { shape: 'circle', cx: 0, cz: 0, r: 8.0, y0: 8.0, y1: 23, kind: 'landmark' }
+        // Twin Sandstone Bridges spanning the Central Oasis Pond (open water & islands beneath)
+        { x0: -70, x1: 70, z0: -34, z1: -14, y0: 5.8, y1: 7.2, cornerR: 5, kind: 'bridge' },
+        { x0: -70, x1: 70, z0: 14, z1: 34, y0: 5.8, y1: 7.2, cornerR: 5, kind: 'bridge' },
+        // Small Smooth Oasis Islands holding Healing Springs inside the Pond
+        { shape: 'circle', cx: 0, cz: -52, r: 15, y0: 0, y1: 2.0, skirtW: 8, kind: 'plateau' },
+        { shape: 'circle', cx: 0, cz: 52, r: 15, y0: 0, y1: 2.0, skirtW: 8, kind: 'plateau' }
       ],
       ramps: [
-        // Smooth skate-park ramps climbing North & South onto the Sun Plaza
-        { x0: -15, x1: 15, z0: -84, z1: -40, dir: 'z+', yStart: 0, yEnd: 8.0, curve: 'skate' },
-        { x0: -15, x1: 15, z0: 40, z1: 84, dir: 'z-', yStart: 0, yEnd: 8.0, curve: 'skate' }
+        // Wide smooth skate ramps climbing West & East ring road up onto the Twin Bridges
+        { x0: -110, x1: -68, z0: -34, z1: -14, dir: 'x+', yStart: 0, yEnd: 7.2, curve: 'skate', sideSkirtW: 11 },
+        { x0: 68, x1: 110, z0: -34, z1: -14, dir: 'x-', yStart: 0, yEnd: 7.2, curve: 'skate', sideSkirtW: 11 },
+        { x0: -110, x1: -68, z0: 14, z1: 34, dir: 'x+', yStart: 0, yEnd: 7.2, curve: 'skate', sideSkirtW: 11 },
+        { x0: 68, x1: 110, z0: 14, z1: 34, dir: 'x-', yStart: 0, yEnd: 7.2, curve: 'skate', sideSkirtW: 11 }
       ],
       jumpPads: [
-        { x: -71, y: 0, z: 0, r: 7.0, vy: 44, boostForward: 24 },
-        { x: 71, y: 0, z: 0, r: 7.0, vy: 44, boostForward: 24 }
+        // Interactive Oasis Water Fountains launching karts up toward the twin bridges
+        { x: 0, y: 0, z: 0, r: 9.0, vy: 46, boostForward: 18, sub: 'fountain' },
+        { x: -46, y: 0, z: 0, r: 7.5, vy: 44, boostForward: 20, sub: 'fountain' },
+        { x: 46, y: 0, z: 0, r: 7.5, vy: 44, boostForward: 20, sub: 'fountain' }
       ],
       boostPads: [
         { x: 0, y: 0, z: -102, r: 6.8 },
         { x: 0, y: 0, z: 102, r: 6.8 },
-        { x: -140, y: 0, z: 0, r: 6.8 },
-        { x: 140, y: 0, z: 0, r: 6.8 },
-        { x: -24, y: 8.0, z: 0, r: 6.2 },
-        { x: 24, y: 8.0, z: 0, r: 6.2 }
+        { x: -142, y: 0, z: 0, r: 6.8 },
+        { x: 142, y: 0, z: 0, r: 6.8 },
+        { x: 0, y: 7.2, z: -24, r: 6.0 },
+        { x: 0, y: 7.2, z: 24, r: 6.0 }
       ],
       zones: [
-        { type: 'heal', x: -116, y: 0, z: 0, r: 14 },
-        { type: 'heal', x: 116, y: 0, z: 0, r: 14 }
+        // Healing Springs perched on the North & South Oasis Islands
+        { type: 'heal', x: 0, y: 2.0, z: -52, r: 11 },
+        { type: 'heal', x: 0, y: 2.0, z: 52, r: 11 }
       ],
       spawns: [
-        { x: 0, y: 0, z: 94, yaw: 0 },
-        { x: 0, y: 0, z: -94, yaw: Math.PI },
-        { x: -124, y: 0, z: 36, yaw: -Math.PI / 2 },
-        { x: 124, y: 0, z: -36, yaw: Math.PI / 2 },
-        { x: 0, y: 8.0, z: 24, yaw: 0 }
+        { x: 0, y: 0, z: 96, yaw: 0 },
+        { x: 0, y: 0, z: -96, yaw: Math.PI },
+        { x: -134, y: 0, z: 32, yaw: -Math.PI / 2 },
+        { x: 134, y: 0, z: -32, yaw: Math.PI / 2 },
+        { x: -134, y: 0, z: -32, yaw: -Math.PI / 2 }
       ],
       mysteryBoxes: [
-        { x: -24, y: 8.0, z: -16 },
-        { x: 24, y: 8.0, z: 16 },
-        { x: -102, y: 0, z: -56 },
-        { x: 102, y: 0, z: -56 },
-        { x: -102, y: 0, z: 56 },
-        { x: 102, y: 0, z: 56 },
-        { x: -140, y: 0, z: 32 },
-        { x: 140, y: 0, z: -32 }
+        { x: -34, y: 7.2, z: -24 },
+        { x: 34, y: 7.2, z: 24 },
+        { x: -104, y: 0, z: -64 },
+        { x: 104, y: 0, z: -64 },
+        { x: -104, y: 0, z: 64 },
+        { x: 104, y: 0, z: 64 },
+        { x: -142, y: 0, z: 32 },
+        { x: 142, y: 0, z: -32 }
       ]
     },
 
     maze: {
       id: 'maze',
       name: 'Mushroom Hedge',
-      shape: 'oval',
-      halfW: 175,
-      halfD: 128,
-      cornerRadius: 0,
+      shape: 'rounded_rect',
+      halfW: 174,
+      halfD: 126,
+      cornerRadius: 36,
       deckY: 8.0,
       skyTop: '#2cb3e8',
       skyBottom: '#d4ffba',
@@ -202,48 +215,53 @@
       trimColor: '#ff4d79',
       scenery: 'mushrooms',
       solids: [
-        // Circular Central Mushroom Fairy Ring Plateau
-        { shape: 'circle', cx: 0, cz: 0, r: 44, y0: 0, y1: 8.0, kind: 'plateau' },
-        // Giant Toadstool Spire Center Landmark
-        { shape: 'circle', cx: 0, cz: 0, r: 8.0, y0: 8.0, y1: 23, kind: 'landmark' }
+        // Winding smooth-edged Leafy Hedge Lanes (pill-ended, wide corridors, zero clutter pillars)
+        { x0: -108, x1: -44, z0: -76, z1: -54, y0: 0, y1: 6.5, cornerR: 10.5, kind: 'hedge' },
+        { x0: 44, x1: 108, z0: -76, z1: -54, y0: 0, y1: 6.5, cornerR: 10.5, kind: 'hedge' },
+        { x0: -108, x1: -44, z0: 54, z1: 76, y0: 0, y1: 6.5, cornerR: 10.5, kind: 'hedge' },
+        { x0: 44, x1: 108, z0: 54, z1: 76, y0: 0, y1: 6.5, cornerR: 10.5, kind: 'hedge' },
+        { x0: -122, x1: -100, z0: -32, z1: 32, y0: 0, y1: 6.5, cornerR: 10.5, kind: 'hedge' },
+        { x0: 100, x1: 122, z0: -32, z1: 32, y0: 0, y1: 6.5, cornerR: 10.5, kind: 'hedge' },
+        // Shifting Hedge Gates (alternate every 60 seconds cleanly via server hedgeState)
+        { x0: -36, x1: 36, z0: -76, z1: -56, y0: 0, y1: 6.5, cornerR: 9.5, kind: 'hedge', shiftGroup: 0 },
+        { x0: -36, x1: 36, z0: 56, z1: 76, y0: 0, y1: 6.5, cornerR: 9.5, kind: 'hedge', shiftGroup: 0 },
+        { x0: -68, x1: -48, z0: -34, z1: 34, y0: 0, y1: 6.5, cornerR: 9.5, kind: 'hedge', shiftGroup: 1 },
+        { x0: 48, x1: 68, z0: -34, z1: 34, y0: 0, y1: 6.5, cornerR: 9.5, kind: 'hedge', shiftGroup: 1 }
       ],
-      ramps: [
-        // Wide smooth skate-park ramps climbing from West & East onto the Fairy Plaza
-        { x0: -84, x1: -40, z0: -15, z1: 15, dir: 'x+', yStart: 0, yEnd: 8.0, curve: 'skate' },
-        { x0: 40, x1: 84, z0: -15, z1: 15, dir: 'x-', yStart: 0, yEnd: 8.0, curve: 'skate' }
-      ],
+      ramps: [],
       jumpPads: [
-        { x: 0, y: 0, z: -71, r: 7.0, vy: 44, boostForward: 24 },
-        { x: 0, y: 0, z: 71, r: 7.0, vy: 44, boostForward: 24 }
+        // Bouncy Giant Mushrooms launching karts cleanly around the maze lanes
+        { x: 0, y: 0, z: 0, r: 8.0, vy: 45, boostForward: 24, sub: 'mushroom' },
+        { x: -74, y: 0, z: 0, r: 7.0, vy: 42, boostForward: 22, sub: 'mushroom' },
+        { x: 74, y: 0, z: 0, r: 7.0, vy: 42, boostForward: 22, sub: 'mushroom' },
+        { x: 0, y: 0, z: -98, r: 7.0, vy: 42, boostForward: 22, sub: 'mushroom' },
+        { x: 0, y: 0, z: 98, r: 7.0, vy: 42, boostForward: 22, sub: 'mushroom' }
       ],
       boostPads: [
-        { x: 0, y: 0, z: -102, r: 6.8 },
-        { x: 0, y: 0, z: 102, r: 6.8 },
-        { x: 0, y: 8.0, z: -24, r: 6.0 },
-        { x: 0, y: 8.0, z: 24, r: 6.0 },
-        { x: -72, y: 0, z: -62, r: 6.2 },
-        { x: 72, y: 0, z: 62, r: 6.2 }
+        { x: 0, y: 0, z: -32, r: 6.2 },
+        { x: 0, y: 0, z: 32, r: 6.2 },
+        { x: -146, y: 0, z: 0, r: 6.5 },
+        { x: 146, y: 0, z: 0, r: 6.5 }
       ],
       zones: [
-        { type: 'portal', x: -146, y: 0, z: 0, r: 9.5, tx: 132, ty: 0, tz: 0 },
-        { type: 'portal', x: 146, y: 0, z: 0, r: 9.5, tx: -132, ty: 0, tz: 0 }
+        // Warp Portals linking opposite diagonal corners
+        { type: 'portal', x: -140, y: 0, z: -94, r: 9.5, tx: 120, ty: 0, tz: 80 },
+        { type: 'portal', x: 140, y: 0, z: 94, r: 9.5, tx: -120, ty: 0, tz: -80 },
+        { type: 'portal', x: 140, y: 0, z: -94, r: 9.5, tx: -120, ty: 0, tz: 80 },
+        { type: 'portal', x: -140, y: 0, z: 94, r: 9.5, tx: 120, ty: 0, tz: -80 }
       ],
       spawns: [
-        { x: 0, y: 0, z: 92, yaw: 0 },
-        { x: 0, y: 0, z: -92, yaw: Math.PI },
-        { x: -116, y: 0, z: 42, yaw: -Math.PI / 2 },
-        { x: 116, y: 0, z: -42, yaw: Math.PI / 2 },
-        { x: 24, y: 8.0, z: 0, yaw: Math.PI / 2 }
+        { x: 0, y: 0, z: 30, yaw: 0 },
+        { x: 0, y: 0, z: -30, yaw: Math.PI },
+        { x: -146, y: 0, z: 30, yaw: 0 },
+        { x: 146, y: 0, z: -30, yaw: Math.PI },
+        { x: 0, y: 0, z: -98, yaw: Math.PI / 2 }
       ],
       mysteryBoxes: [
-        { x: -24, y: 8.0, z: -16 },
-        { x: 24, y: 8.0, z: 16 },
-        { x: -104, y: 0, z: -56 },
-        { x: 104, y: 0, z: -56 },
-        { x: -104, y: 0, z: 56 },
-        { x: 104, y: 0, z: 56 },
-        { x: -58, y: 0, z: 88 },
-        { x: 58, y: 0, z: -88 }
+        { x: -76, y: 0, z: -96 },
+        { x: 76, y: 0, z: 96 },
+        { x: -76, y: 0, z: 96 },
+        { x: 76, y: 0, z: -96 }
       ]
     },
 
@@ -251,10 +269,10 @@
       id: 'swamp',
       name: 'Toxic Bayou',
       shape: 'oval',
-      halfW: 176,
-      halfD: 126,
+      halfW: 178,
+      halfD: 128,
       cornerRadius: 0,
-      deckY: 7.5,
+      deckY: 6.4,
       skyTop: '#1e6e75',
       skyBottom: '#b2ed93',
       fogColor: '#6db577',
@@ -264,52 +282,55 @@
       deckColor: '#966a42',
       wallColor: '#2a2117',
       sideColor: '#5e432b',
+      bridgeColor: '#7a5434',
       trimColor: '#b8ff47',
       scenery: 'cypress',
       solids: [
-        // Central Bayou Timber Raft Deck
-        { shape: 'circle', cx: 0, cz: 0, r: 44, y0: 0, y1: 7.5, kind: 'plateau' },
-        // Center Bayou Cauldron Landmark
-        { shape: 'circle', cx: 0, cz: 0, r: 7.8, y0: 7.5, y1: 21, kind: 'landmark' }
+        // Central Bayou Timber Hub
+        { shape: 'circle', cx: 0, cz: 0, r: 30, y0: 0, y1: 6.4, skirtW: 16, kind: 'plateau' },
+        // Branching Timber Boardwalk Network passing OVER all 4 Acid Pits (open ground paths beneath)
+        { x0: -98, x1: 98, z0: -56, z1: -36, y0: 5.0, y1: 6.4, cornerR: 8, kind: 'bridge' },
+        { x0: -98, x1: 98, z0: 36, z1: 56, y0: 5.0, y1: 6.4, cornerR: 8, kind: 'bridge' },
+        { x0: -20, x1: 20, z0: -48, z1: 48, y0: 5.0, y1: 6.4, cornerR: 6, kind: 'bridge' }
       ],
       ramps: [
-        { x0: -15, x1: 15, z0: -82, z1: -40, dir: 'z+', yStart: 0, yEnd: 7.5, curve: 'skate' },
-        { x0: -15, x1: 15, z0: 40, z1: 82, dir: 'z-', yStart: 0, yEnd: 7.5, curve: 'skate' }
+        // Smooth curved-edge Timber Ramps onto the branching boardwalks
+        { x0: -136, x1: -96, z0: -56, z1: -36, dir: 'x+', yStart: 0, yEnd: 6.4, curve: 'skate', sideSkirtW: 10 },
+        { x0: 96, x1: 136, z0: -56, z1: -36, dir: 'x-', yStart: 0, yEnd: 6.4, curve: 'skate', sideSkirtW: 10 },
+        { x0: -136, x1: -96, z0: 36, z1: 56, dir: 'x+', yStart: 0, yEnd: 6.4, curve: 'skate', sideSkirtW: 10 },
+        { x0: 96, x1: 136, z0: 36, z1: 56, dir: 'x-', yStart: 0, yEnd: 6.4, curve: 'skate', sideSkirtW: 10 }
       ],
       jumpPads: [
-        { x: -71, y: 0, z: 0, r: 7.0, vy: 44, boostForward: 24 },
-        { x: 71, y: 0, z: 0, r: 7.0, vy: 44, boostForward: 24 }
+        { x: -72, y: 0, z: 0, r: 7.0, vy: 43, boostForward: 24 },
+        { x: 72, y: 0, z: 0, r: 7.0, vy: 43, boostForward: 24 }
       ],
       boostPads: [
-        { x: 0, y: 0, z: -102, r: 6.8 },
-        { x: 0, y: 0, z: 102, r: 6.8 },
-        { x: -138, y: 0, z: 0, r: 6.8 },
-        { x: 138, y: 0, z: 0, r: 6.8 },
-        { x: -24, y: 7.5, z: 0, r: 6.0 },
-        { x: 24, y: 7.5, z: 0, r: 6.0 }
+        { x: 0, y: 0, z: -100, r: 6.8 },
+        { x: 0, y: 0, z: 100, r: 6.8 },
+        { x: -140, y: 0, z: 0, r: 6.8 },
+        { x: 140, y: 0, z: 0, r: 6.8 },
+        { x: 0, y: 6.4, z: -46, r: 6.0 },
+        { x: 0, y: 6.4, z: 46, r: 6.0 }
       ],
       zones: [
-        { type: 'hazard', sub: 'acid', x: -64, y: 0, z: -58, r: 14, dmg: 12, bounceVy: 8 },
-        { type: 'hazard', sub: 'acid', x: 64, y: 0, z: 58, r: 14, dmg: 12, bounceVy: 8 },
-        { type: 'hazard', sub: 'acid', x: -64, y: 0, z: 58, r: 14, dmg: 12, bounceVy: 8 },
-        { type: 'hazard', sub: 'acid', x: 64, y: 0, z: -58, r: 14, dmg: 12, bounceVy: 8 }
+        // 4 Bubbling Acid Pits right underneath the branching boardwalks (easy to spot & avoid)
+        { type: 'hazard', sub: 'acid', x: -64, y: 0, z: -48, r: 19, dmg: 14, bounceVy: 9 },
+        { type: 'hazard', sub: 'acid', x: 64, y: 0, z: 48, r: 19, dmg: 14, bounceVy: 9 },
+        { type: 'hazard', sub: 'acid', x: -64, y: 0, z: 48, r: 19, dmg: 14, bounceVy: 9 },
+        { type: 'hazard', sub: 'acid', x: 64, y: 0, z: -48, r: 19, dmg: 14, bounceVy: 9 }
       ],
       spawns: [
-        { x: 0, y: 0, z: 94, yaw: 0 },
-        { x: 0, y: 0, z: -94, yaw: Math.PI },
+        { x: 0, y: 0, z: 92, yaw: 0 },
+        { x: 0, y: 0, z: -92, yaw: Math.PI },
         { x: -124, y: 0, z: 0, yaw: -Math.PI / 2 },
         { x: 124, y: 0, z: 0, yaw: Math.PI / 2 },
-        { x: 0, y: 7.5, z: 24, yaw: 0 }
+        { x: 0, y: 6.4, z: 0, yaw: 0 }
       ],
       mysteryBoxes: [
-        { x: -24, y: 7.5, z: -16 },
-        { x: 24, y: 7.5, z: 16 },
+        { x: -48, y: 6.4, z: -46 },
+        { x: 48, y: 6.4, z: 46 },
         { x: -104, y: 0, z: 0 },
-        { x: 104, y: 0, z: 0 },
-        { x: -34, y: 0, z: -90 },
-        { x: 34, y: 0, z: 90 },
-        { x: -140, y: 0, z: -32 },
-        { x: 140, y: 0, z: 32 }
+        { x: 104, y: 0, z: 0 }
       ]
     },
 
@@ -317,10 +338,10 @@
       id: 'cyber',
       name: 'Neon Reactor',
       shape: 'oval',
-      halfW: 178,
-      halfD: 128,
+      halfW: 190,
+      halfD: 118,
       cornerRadius: 0,
-      deckY: 8.0,
+      deckY: 12.0,
       skyTop: '#0d354f',
       skyBottom: '#42f5b3',
       fogColor: '#1b7a6b',
@@ -330,50 +351,52 @@
       deckColor: '#1ce0af',
       wallColor: '#0a211e',
       sideColor: '#145248',
+      bridgeColor: '#18695b',
       trimColor: '#7fe0d0',
       scenery: 'pylons',
       solids: [
-        // Central Circular Neon Reactor Disc
-        { shape: 'circle', cx: 0, cz: 0, r: 45, y0: 0, y1: 8.0, kind: 'plateau' },
-        // Center Core Reactor Beacon Landmark
-        { shape: 'circle', cx: 0, cz: 0, r: 8.2, y0: 8.0, y1: 23, kind: 'landmark' }
+        // Tall Figure-8 Crossing Reactor Overpass (y=12.0) + Lower Underpass Loop
+        { x0: -46, x1: 46, z0: -28, z1: 28, y0: 10.4, y1: 12.0, cornerR: 14, kind: 'tunnel_roof' }
       ],
       ramps: [
-        { x0: -86, x1: -41, z0: -15, z1: 15, dir: 'x+', yStart: 0, yEnd: 8.0, curve: 'skate' },
-        { x0: 41, x1: 86, z0: -15, z1: 15, dir: 'x-', yStart: 0, yEnd: 8.0, curve: 'skate' }
+        // 4 Long Curved-Edge Sky Ramps linking West & East Loops into the tall Figure-8 Overpass
+        { x0: -112, x1: -44, z0: -14, z1: 14, dir: 'x+', yStart: 0, yEnd: 12.0, curve: 'skate', sideSkirtW: 16 },
+        { x0: 44, x1: 112, z0: -14, z1: 14, dir: 'x-', yStart: 0, yEnd: 12.0, curve: 'skate', sideSkirtW: 16 },
+        { x0: -14, x1: 14, z0: -82, z1: -26, dir: 'z+', yStart: 0, yEnd: 12.0, curve: 'skate', sideSkirtW: 16 },
+        { x0: -14, x1: 14, z0: 26, z1: 82, dir: 'z-', yStart: 0, yEnd: 12.0, curve: 'skate', sideSkirtW: 16 }
       ],
       jumpPads: [
-        { x: 0, y: 0, z: -72, r: 7.0, vy: 45, boostForward: 25 },
-        { x: 0, y: 0, z: 72, r: 7.0, vy: 45, boostForward: 25 }
+        { x: -76, y: 0, z: -56, r: 7.0, vy: 46, boostForward: 25 },
+        { x: 76, y: 0, z: 56, r: 7.0, vy: 46, boostForward: 25 }
       ],
       boostPads: [
-        { x: -140, y: 0, z: 0, r: 6.8 },
-        { x: 140, y: 0, z: 0, r: 6.8 },
-        { x: -72, y: 0, z: -62, r: 6.4 },
-        { x: 72, y: 0, z: 62, r: 6.4 },
-        { x: -24, y: 8.0, z: 0, r: 6.2 },
-        { x: 24, y: 8.0, z: 0, r: 6.2 }
+        // Continuous Neon Speed Lanes around both loops & across the sky overpass
+        { x: -130, y: 0, z: -48, r: 6.8 },
+        { x: -130, y: 0, z: 48, r: 6.8 },
+        { x: 130, y: 0, z: -48, r: 6.8 },
+        { x: 130, y: 0, z: 48, r: 6.8 },
+        { x: -24, y: 12.0, z: 0, r: 6.4 },
+        { x: 24, y: 12.0, z: 0, r: 6.4 }
       ],
       zones: [
-        { type: 'portal', x: 0, y: 0, z: -102, r: 9.5, tx: 0, ty: 0, tz: 88 },
-        { type: 'portal', x: 0, y: 0, z: 102, r: 9.5, tx: 0, ty: 0, tz: -88 }
+        // Loop Teleporters linking outer West/East & North/South Figure-8 loops
+        { type: 'portal', x: -160, y: 0, z: 0, r: 9.5, tx: 140, ty: 0, tz: 0 },
+        { type: 'portal', x: 160, y: 0, z: 0, r: 9.5, tx: -140, ty: 0, tz: 0 },
+        { type: 'portal', x: 0, y: 0, z: -98, r: 9.0, tx: 0, ty: 0, tz: 80 },
+        { type: 'portal', x: 0, y: 0, z: 98, r: 9.0, tx: 0, ty: 0, tz: -80 }
       ],
       spawns: [
-        { x: -38, y: 0, z: 88, yaw: 0 },
-        { x: 38, y: 0, z: -88, yaw: Math.PI },
-        { x: -124, y: 0, z: 0, yaw: -Math.PI / 2 },
-        { x: 124, y: 0, z: 0, yaw: Math.PI / 2 },
-        { x: 0, y: 8.0, z: 24, yaw: 0 }
+        { x: -58, y: 0, z: 74, yaw: 0 },
+        { x: 58, y: 0, z: -74, yaw: Math.PI },
+        { x: -136, y: 0, z: 22, yaw: -Math.PI / 2 },
+        { x: 136, y: 0, z: -22, yaw: Math.PI / 2 },
+        { x: 0, y: 12.0, z: 0, yaw: -Math.PI / 2 }
       ],
       mysteryBoxes: [
-        { x: -24, y: 8.0, z: -16 },
-        { x: 24, y: 8.0, z: 16 },
+        { x: -22, y: 12.0, z: -12 },
+        { x: 22, y: 12.0, z: 12 },
         { x: -104, y: 0, z: -56 },
-        { x: 104, y: 0, z: -56 },
-        { x: -104, y: 0, z: 56 },
-        { x: 104, y: 0, z: 56 },
-        { x: -140, y: 0, z: -34 },
-        { x: 140, y: 0, z: 34 }
+        { x: 104, y: 0, z: 56 }
       ]
     },
 
@@ -381,10 +404,11 @@
       id: 'volcano',
       name: 'Magma Crater',
       shape: 'oval',
-      halfW: 176,
-      halfD: 128,
+      halfW: 164,
+      halfD: 164,
       cornerRadius: 0,
-      deckY: 8.0,
+      deckY: 7.8,
+      lavaLake: { x: 0, z: 0, r: 58 },
       skyTop: '#691f2e',
       skyBottom: '#ffa154',
       fogColor: '#b8573c',
@@ -394,50 +418,47 @@
       deckColor: '#965b5f',
       wallColor: '#291a1c',
       sideColor: '#663c40',
+      bridgeColor: '#734448',
       trimColor: '#ff7b3b',
       scenery: 'spires',
       solids: [
-        // Central Circular Caldera Rim Plateau
-        { shape: 'circle', cx: 0, cz: 0, r: 44, y0: 0, y1: 8.0, kind: 'plateau' },
-        // Center Volcanic Crystal Spire Landmark
-        { shape: 'circle', cx: 0, cz: 0, r: 8.0, y0: 8.0, y1: 23, kind: 'landmark' }
+        // Wide Basalt Caldera Bridge spanning across the Central Lava Lake
+        { x0: -64, x1: 64, z0: -16, z1: 16, y0: 6.4, y1: 7.8, cornerR: 6, kind: 'bridge' }
       ],
       ramps: [
-        { x0: -84, x1: -40, z0: -15, z1: 15, dir: 'x+', yStart: 0, yEnd: 8.0, curve: 'skate' },
-        { x0: 40, x1: 84, z0: -15, z1: 15, dir: 'x-', yStart: 0, yEnd: 8.0, curve: 'skate' }
+        // Curved-edge Obsidian Ramps climbing onto West & East ends of the Caldera Bridge
+        { x0: -108, x1: -62, z0: -16, z1: 16, dir: 'x+', yStart: 0, yEnd: 7.8, curve: 'skate', sideSkirtW: 12 },
+        { x0: 62, x1: 108, z0: -16, z1: 16, dir: 'x-', yStart: 0, yEnd: 7.8, curve: 'skate', sideSkirtW: 12 }
       ],
       jumpPads: [
-        { x: 0, y: 0, z: -71, r: 7.0, vy: 45, boostForward: 24 },
-        { x: 0, y: 0, z: 71, r: 7.0, vy: 45, boostForward: 24 }
+        { x: 0, y: 0, z: -86, r: 7.5, vy: 46, boostForward: 24 },
+        { x: 0, y: 0, z: 86, r: 7.5, vy: 46, boostForward: 24 }
       ],
       boostPads: [
-        { x: 0, y: 0, z: 102, r: 6.8 },
-        { x: -138, y: 0, z: 0, r: 6.8 },
-        { x: 138, y: 0, z: 0, r: 6.8 },
-        { x: -24, y: 8.0, z: 0, r: 6.2 },
-        { x: 24, y: 8.0, z: 0, r: 6.2 }
+        { x: 0, y: 0, z: 126, r: 6.8 },
+        { x: -126, y: 0, z: 0, r: 6.8 },
+        { x: 126, y: 0, z: 0, r: 6.8 },
+        { x: 0, y: 7.8, z: 0, r: 6.4 }
       ],
       zones: [
-        { type: 'hazard', sub: 'lava', x: -62, y: 0, z: 62, r: 15, dmg: 16, bounceVy: 24 },
-        { type: 'hazard', sub: 'lava', x: 62, y: 0, z: -62, r: 15, dmg: 16, bounceVy: 24 },
-        { type: 'heal', x: 0, y: 0, z: -96, r: 12 }
+        // Central Boiling Magma Lake (underneath bridge) + 2 Outer Volcanic Lava Pits + 1 Rim Heal Spring
+        { type: 'hazard', sub: 'lava', x: 0, y: 0, z: 0, r: 54, dmg: 18, bounceVy: 26 },
+        { type: 'hazard', sub: 'lava', x: -82, y: 0, z: 78, r: 15, dmg: 16, bounceVy: 24 },
+        { type: 'hazard', sub: 'lava', x: 82, y: 0, z: -78, r: 15, dmg: 16, bounceVy: 24 },
+        { type: 'heal', x: 0, y: 0, z: -126, r: 12 }
       ],
       spawns: [
-        { x: 0, y: 0, z: 92, yaw: 0 },
-        { x: 34, y: 0, z: -92, yaw: Math.PI },
+        { x: 0, y: 0, z: 108, yaw: 0 },
+        { x: 36, y: 0, z: -108, yaw: Math.PI },
         { x: -124, y: 0, z: 0, yaw: -Math.PI / 2 },
         { x: 124, y: 0, z: 0, yaw: Math.PI / 2 },
-        { x: 0, y: 8.0, z: 24, yaw: 0 }
+        { x: -24, y: 7.8, z: 0, yaw: -Math.PI / 2 }
       ],
       mysteryBoxes: [
-        { x: -24, y: 8.0, z: -16 },
-        { x: 24, y: 8.0, z: 16 },
-        { x: -104, y: 0, z: -56 },
-        { x: 104, y: 0, z: 56 },
-        { x: -140, y: 0, z: 32 },
-        { x: 140, y: 0, z: -32 },
-        { x: -58, y: 0, z: -86 },
-        { x: 58, y: 0, z: 86 }
+        { x: -26, y: 7.8, z: 0 },
+        { x: 26, y: 7.8, z: 0 },
+        { x: -102, y: 0, z: -64 },
+        { x: 102, y: 0, z: 64 }
       ]
     }
   };
@@ -601,10 +622,17 @@
     return supportY;
   }
 
+  function isSolidActive(s, mapDef) {
+    if (s.shiftGroup === undefined || s.shiftGroup === null) return true;
+    const grp = typeof mapDef.activeHedgeGroup === 'number' ? mapDef.activeHedgeGroup : 0;
+    return s.shiftGroup === grp;
+  }
+
   function isPointSolid3D(mapDef, x, y, z, pad = 0) {
     if (isPointOutsideArena(mapDef, x, z, pad)) return true;
     if (y < 0) return true;
     for (const s of mapDef.solids) {
+      if (!isSolidActive(s, mapDef)) continue;
       if (s.kind === 'plateau') {
         const py = getPlateauSlopedHeight(s, x, z);
         if (py !== null && y >= s.y0 - pad && y < py - 0.35) return true;
@@ -942,10 +970,10 @@
     // 1. Arena outer walls (curved rounded boundary if cornerRadius is set)
     resolveArenaBoundary(kart, map);
 
-    // 2. Horizontal collisions ONLY against true vertical obstacles (landmarks, pillars, rails, blocks)
+    // 2. Horizontal collisions ONLY against true vertical obstacles (landmarks, active hedges, walls)
     //    Drivable ramps & raised plateau hill skirts have NO side walls so karts climb from any angle!
     for (const s of map.solids) {
-      if (s.kind === 'plateau') continue;
+      if (s.kind === 'plateau' || !isSolidActive(s, map)) continue;
       if (kart.y + 1.25 < s.y1 && kart.y + KART_HEIGHT > s.y0) {
         if (s.shape === 'circle') {
           resolveCircleHorizontal(kart, s.cx, s.cz, s.r, KART_RADIUS);
@@ -1069,6 +1097,7 @@
     getRampSlopedHeight,
     getPlateauSlopedHeight,
     getSupportY,
+    isSolidActive,
     isPointOutsideArena,
     isPointSolid3D,
     createKartState,

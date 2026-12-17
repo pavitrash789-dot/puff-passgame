@@ -2,7 +2,7 @@
 // Room/Lobby/Chat UI, Match Timer, WebAudio Engine & Combat SFX, Live FFA Leaderboard,
 // Tab Scoreboard, Results Podium, Prediction + Reconciliation & Interpolation.
 
-import { KartRenderer3D, HomeKartPreview, KART_STYLES } from './render3d.js?v=22';
+import { KartRenderer3D, HomeKartPreview, KART_STYLES } from './render3d.js?v=26';
 
 const FIXED_PRED_DT = 1 / 30;
 const BASE_INTERP_DELAY_MS = 105;
@@ -217,6 +217,9 @@ class SoundFX {
       case 'shield':
         this.beep(440, 720, 0.18, 'sine', 0.07);
         break;
+      case 'croak':
+        this.beep(220, 320, 0.08, 'triangle', 0.04);
+        break;
       case 'gameover':
         this.beep(523, 784, 0.25, 'triangle', 0.09);
         break;
@@ -280,7 +283,8 @@ const els = {
   hudBoostTag: document.getElementById('hud-boost-tag'),
   hudDriftFill: document.getElementById('hud-drift-fill'),
   killFeed: document.getElementById('kill-feed'),
-  targetWarning: document.getElementById('target-warning'),
+  rocketDangerArrow: document.getElementById('rocket-danger-arrow'),
+  rocketDangerIcon: document.getElementById('rocket-danger-icon'),
   trapToast: document.getElementById('trap-toast'),
   debugOverlay: document.getElementById('debug-overlay'),
   respawnBanner: document.getElementById('respawn-banner'),
@@ -325,6 +329,11 @@ const els = {
 // ---------- Application State ----------
 const sfx = new SoundFX();
 const renderer = new KartRenderer3D(els.canvas, els.minimapCanvas);
+renderer.onFrogCroak = (fx, fz) => {
+  if (state.localKart && Math.hypot(state.localKart.x - fx, state.localKart.z - fz) < 28) {
+    sfx.play('croak');
+  }
+};
 const homePreview = new HomeKartPreview(els.homeKartCanvas);
 
 const state = {
@@ -346,7 +355,7 @@ const state = {
   // Authoritative sync & prediction state
   snapshots: [], // [{ recvTime, data }]
   lastSnapKartMap: new Map(), // id -> last full kart snapshot object
-  lastSnapMeta: { ph: 'playing', mp: 'grove', cd: 0, tl: 360, bx: [], pr: [], mn: [] },
+  lastSnapMeta: { ph: 'playing', mp: 'grove', cd: 0, tl: 360, hs: 0, bx: [], pr: [], mn: [], lb: [] },
   lastSnapRecvMs: 0,
   interpDelayMs: BASE_INTERP_DELAY_MS,
   remoteWheelSpin: new Map(), // id -> wheelSpin radians
@@ -359,8 +368,6 @@ const state = {
   localShieldOn: false,
   localSpawnInvuln: false,
   localFrozen: false,
-  localLockTargetId: '',
-  localTargetWarn: false,
   lastLockBeepAtMs: 0,
   lastRocketWhooshAtMs: 0,
   trapToastUntilMs: 0,
@@ -948,7 +955,7 @@ function resetMatchClientState() {
   if (els.countdownBanner) els.countdownBanner.classList.add('hidden');
   state.snapshots = [];
   state.lastSnapKartMap.clear();
-  state.lastSnapMeta = { ph: 'playing', mp: 'grove', cd: 0, tl: 360, bx: [], pr: [], mn: [] };
+  state.lastSnapMeta = { ph: 'playing', mp: 'grove', cd: 0, tl: 360, hs: 0, bx: [], pr: [], mn: [], lb: [] };
   state.lastSnapRecvMs = 0;
   state.interpDelayMs = BASE_INTERP_DELAY_MS;
   state.remoteWheelSpin.clear();
@@ -968,12 +975,10 @@ function resetMatchClientState() {
   state.actionEdgeQueued = false;
   state.hopKeyQueued = false;
   state.localFrozen = false;
-  state.localLockTargetId = '';
-  state.localTargetWarn = false;
   state.lastLockBeepAtMs = 0;
   state.lastRocketWhooshAtMs = 0;
   state.trapToastUntilMs = 0;
-  if (els.targetWarning) els.targetWarning.classList.add('hidden');
+  if (els.rocketDangerArrow) els.rocketDangerArrow.classList.add('hidden');
   if (els.trapToast) els.trapToast.classList.add('hidden');
   clearStashReveal();
   renderer.clearKarts();
@@ -1016,9 +1021,11 @@ function resolveDeltaSnapshot(raw) {
       mp: raw.mp || state.lastSnapMeta.mp,
       cd: typeof raw.cd === 'number' ? raw.cd : 0,
       tl: typeof raw.tl === 'number' ? raw.tl : state.lastSnapMeta.tl,
+      hs: typeof raw.hs === 'number' ? raw.hs : 0,
       bx: raw.bx || [],
       pr: raw.pr || [],
-      mn: raw.mn || []
+      mn: raw.mn || [],
+      lb: raw.lb || []
     };
     return raw;
   }
@@ -1027,9 +1034,11 @@ function resolveDeltaSnapshot(raw) {
   if (raw.mp !== undefined) state.lastSnapMeta.mp = raw.mp;
   if (raw.cd !== undefined) state.lastSnapMeta.cd = raw.cd;
   if (raw.tl !== undefined) state.lastSnapMeta.tl = raw.tl;
+  if (raw.hs !== undefined) state.lastSnapMeta.hs = raw.hs;
   if (raw.bx !== undefined) state.lastSnapMeta.bx = raw.bx;
   if (raw.pr !== undefined) state.lastSnapMeta.pr = raw.pr;
   if (raw.mn !== undefined) state.lastSnapMeta.mn = raw.mn;
+  if (raw.lb !== undefined) state.lastSnapMeta.lb = raw.lb;
 
   for (const dk of (raw.k || [])) {
     const prev = state.lastSnapKartMap.get(dk.i);
@@ -1045,10 +1054,12 @@ function resolveDeltaSnapshot(raw) {
     mp: state.lastSnapMeta.mp,
     cd: state.lastSnapMeta.cd,
     tl: state.lastSnapMeta.tl,
+    hs: state.lastSnapMeta.hs,
     k: Array.from(state.lastSnapKartMap.values()).map((k) => ({ ...k })),
     bx: state.lastSnapMeta.bx,
     pr: state.lastSnapMeta.pr,
     mn: state.lastSnapMeta.mn,
+    lb: state.lastSnapMeta.lb,
     ev: raw.ev || []
   };
 }
@@ -1074,6 +1085,9 @@ function handleSnapshot(rawSnap) {
     const mapDef = window.KartPhysics.getMap(snap.mp);
     renderer.buildArena(mapDef.id);
     els.hudWave.textContent = mapDef.name;
+  }
+  if (typeof snap.hs === 'number' && renderer.mapDef) {
+    renderer.mapDef.activeHedgeGroup = snap.hs;
   }
 
   if (typeof snap.tl === 'number') {
@@ -1123,9 +1137,16 @@ function handleSnapshot(rawSnap) {
   if (snap.ev && snap.ev.length > 0) {
     for (const ev of snap.ev) {
       const kind = ev[0];
-      if (kind === 'jpad' && ev[1] === state.playerId) {
-        sfx.play('jump');
-        renderer.addShake(0.6);
+      if (kind === 'jpad') {
+        const pid = ev[1];
+        const jpos = renderer.lastKartPos.get(pid) || (pid === state.playerId ? state.localKart : null);
+        if (renderer.mapId === 'ruins' && jpos) {
+          renderer.spawnFountainSplash(jpos.x, jpos.y, jpos.z);
+        }
+        if (pid === state.playerId) {
+          sfx.play('jump');
+          renderer.addShake(0.6);
+        }
       } else if (kind === 'bpad' && ev[1] === state.playerId) {
         sfx.play('boost');
         renderer.addShake(0.45);
@@ -1223,7 +1244,8 @@ function handleSnapshot(rawSnap) {
         sfx.play('pickup');
       } else if (kind === 'portal') {
         const [, pid, x1, y1, z1, x2, y2, z2] = ev;
-        for (let p = 0; p < 12; p++) {
+        const pCount = renderer.lowGraphics ? 5 : 10;
+        for (let p = 0; p < pCount; p++) {
           renderer.spawnParticle(x1, y1 + 1, z1, (Math.random() - 0.5) * 12, 6 + Math.random() * 10, (Math.random() - 0.5) * 12, '#c084fc', 1.2, 0.45);
           renderer.spawnParticle(x2, y2 + 1, z2, (Math.random() - 0.5) * 12, 6 + Math.random() * 10, (Math.random() - 0.5) * 12, '#e9d5ff', 1.2, 0.45);
         }
@@ -1242,6 +1264,9 @@ function handleSnapshot(rawSnap) {
         if (vpos) {
           renderer.spawnConfettiBurst(vpos.x, vpos.y, vpos.z);
           renderer.spawnComicPopup('BOOM', vpos.x, vpos.y + 1.5, vpos.z, 10.6);
+          if (renderer.mapId === 'grove') {
+            renderer.spawnFireworkShow(vpos.x, vpos.y + 2, vpos.z);
+          }
         }
       }
     }
@@ -1265,33 +1290,6 @@ function handleSnapshot(rawSnap) {
     state.localShieldOn = Boolean(srvLocal.sh);
     state.localSpawnInvuln = Boolean(srvLocal.si);
     state.localFrozen = Boolean(srvLocal.fz);
-    state.localLockTargetId = srvLocal.lk || '';
-
-    const lockHolder = snap.k.find((k) => k.i !== state.playerId && k.cn && k.lk === state.playerId);
-    const lockedByRival = Boolean(lockHolder);
-    const lockedByRocket = Boolean(lockHolder && lockHolder.wi === 6);
-    const cloudNear = Boolean(state.localKart && (snap.pr || []).some((pr) => pr[1] === 3 && Math.hypot(pr[2] - state.localKart.x, pr[4] - state.localKart.z) < 12));
-    const rocketNear = Boolean(state.localKart && (snap.pr || []).some((pr) => {
-      if (pr[1] !== 5 || pr[6] === state.playerId) return false;
-      if (pr[7] && pr[7] === state.playerId) return true;
-      return Math.hypot(pr[2] - state.localKart.x, pr[4] - state.localKart.z) < 22;
-    }));
-    state.localTargetWarn = Boolean(state.localRespawnTimer <= 0 && (lockedByRival || cloudNear || rocketNear));
-    if (els.targetWarning) {
-      els.targetWarning.classList.toggle('hidden', !state.localTargetWarn);
-      if (state.localTargetWarn) {
-        els.targetWarning.textContent = cloudNear
-          ? '⚡ THUNDER CLOUD ABOVE!'
-          : (rocketNear || lockedByRocket ? '🚀 PUFF ROCKET LOCKED ON YOU!' : '⚠ TARGET LOCKED ON YOU!');
-      }
-    }
-    if (state.localTargetWarn && (lockedByRocket || rocketNear)) {
-      const nowLockMs = performance.now();
-      if (nowLockMs - state.lastLockBeepAtMs > 420) {
-        state.lastLockBeepAtMs = nowLockMs;
-        sfx.play('lock_beep');
-      }
-    }
 
     if (state.localRespawnTimer > 0) {
       els.respawnBanner.classList.remove('hidden');
@@ -1880,7 +1878,8 @@ function buildInterpolatedFrame(nowMs, dt) {
       x: p0 ? lerp(p0[2], p1[2], alpha) : p1[2],
       y: p0 ? lerp(p0[3], p1[3], alpha) : p1[3],
       z: p0 ? lerp(p0[4], p1[4], alpha) : p1[4],
-      yaw: p0 ? lerpAngle(p0[5], p1[5], alpha) : p1[5]
+      yaw: p0 ? lerpAngle(p0[5], p1[5], alpha) : p1[5],
+      ownerId: p1[6] || ''
     };
   });
 
@@ -1899,8 +1898,7 @@ function buildInterpolatedFrame(nowMs, dt) {
       boxes: s1.data.bx || [],
       projectiles,
       mines,
-      localLockId: state.localLockTargetId,
-      localWarn: state.localTargetWarn
+      lavaBombs: s1.data.lb || []
     }
   };
 }
@@ -1992,6 +1990,8 @@ function frame(nowMs) {
     updateStashReveal(nowMs);
     sfx.updateEngine(state.localKart.speed, state.localKart.boostTimer > 0, inPlay && state.localRespawnTimer <= 0);
     const { karts, combat } = buildInterpolatedFrame(nowMs, dt);
+    let dangerRocket = null;
+    let dangerDist = Infinity;
     if (combat && Array.isArray(combat.projectiles) && combat.projectiles.length > 0 && state.localKart) {
       let nearestRocketDist = Infinity;
       for (let i = 0; i < combat.projectiles.length; i++) {
@@ -1999,11 +1999,34 @@ function frame(nowMs) {
         if (pr.kind !== 5) continue;
         const d = Math.hypot(pr.x - state.localKart.x, pr.y - state.localKart.y, pr.z - state.localKart.z);
         if (d < nearestRocketDist) nearestRocketDist = d;
+        if (pr.ownerId !== state.playerId && state.localRespawnTimer <= 0 && d < 36 && d < dangerDist) {
+          dangerDist = d;
+          dangerRocket = pr;
+        }
       }
       if (nearestRocketDist < 48 && nowMs - state.lastRocketWhooshAtMs > 260) {
         state.lastRocketWhooshAtMs = nowMs;
         const vol = Math.max(0.025, Math.min(0.16, 0.16 * (1 - nearestRocketDist / 50)));
         sfx.playProximityWhoosh(vol);
+      }
+    }
+    if (els.rocketDangerArrow) {
+      const showArrow = Boolean(dangerRocket && state.localKart && state.localRespawnTimer <= 0);
+      els.rocketDangerArrow.classList.toggle('hidden', !showArrow);
+      if (showArrow) {
+        const dx = dangerRocket.x - state.localKart.x;
+        const dz = dangerRocket.z - state.localKart.z;
+        const yaw = state.localKart.yaw || 0;
+        const fwdDot = -Math.sin(yaw) * dx - Math.cos(yaw) * dz;
+        const rightDot = Math.cos(yaw) * dx - Math.sin(yaw) * dz;
+        const deg = (Math.atan2(rightDot, fwdDot) * 180) / Math.PI;
+        if (els.rocketDangerIcon) {
+          els.rocketDangerIcon.style.transform = `rotate(${deg.toFixed(1)}deg)`;
+        }
+        if (nowMs - state.lastLockBeepAtMs > 420) {
+          state.lastLockBeepAtMs = nowMs;
+          sfx.play('lock_beep');
+        }
       }
     }
     const aliveList = karts.filter((k) => (k.respawnTimer || 0) <= 0);

@@ -292,8 +292,13 @@
         <!-- Live Kill Feed -->
         <div id="kill-feed" class="kill-feed" aria-live="polite"></div>
 
-        <!-- Incoming Target Warning Banner -->
-        <div id="target-warning" class="target-warning hidden" role="status">⚠ INCOMING!</div>
+        <!-- Nearby Rocket Proximity Danger Arrow (points toward close flying Puff Rocket) -->
+        <div id="rocket-danger-arrow" class="rocket-danger-arrow hidden" role="status" aria-hidden="true">
+          <svg id="rocket-danger-icon" viewBox="0 0 36 36" width="28" height="28" fill="none">
+            <polygon points="18,4 31,30 18,24 5,30" fill="#ff3b5c" stroke="#091b3a" stroke-width="2.6" stroke-linejoin="round"/>
+            <circle cx="18" cy="21" r="2.2" fill="#fffbe6"/>
+          </svg>
+        </div>
 
         <!-- Trap Bag Funny Toast -->
         <div id="trap-toast" class="trap-toast hidden" role="status">It was a trap!</div>
@@ -521,8 +526,8 @@
     </section>
   </div>
 
-  <script src="kartPhysics.js?v=22"></script>
-  <script src="net.js?v=22"></script>
-  <script type="module" src="game.js?v=22"></script>
+  <script src="kartPhysics.js?v=26"></script>
+  <script src="net.js?v=26"></script>
+  <script type="module" src="game.js?v=26"></script>
 </body>
 </html>
