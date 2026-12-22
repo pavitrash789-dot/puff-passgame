@@ -5,6 +5,13 @@ const config = require('./config');
 const KartPhysics = require('../client/kartPhysics');
 
 const PROJ_KIND_CODE = { disco: 0, bees: 1, glove: 2, cloud: 3, freeze: 4, puff_rocket: 5 };
+const KART_SNAP_KEYS = [
+  'n', 'c', 'ks', 'x', 'y', 'z', 'yw', 'pt', 'rl', 'vx', 'vy', 'vz',
+  'sp', 'st', 'dr', 'dc', 'bt', 'jc', 'hc', 'gr', 'hp', 'sc', 'dt',
+  'rt', 'wi', 'wa', 'sh', 'si', 'fz', 'lk', 'hs', 'cn', 'bo', 'sq'
+];
+const SAFE_SPOT_POOL_CACHE = new Map(); // mapId -> Array<{x,y,z}>
+const EMPTY_SNAP_ARR = [];
 
 function clamp(v, min, max) {
   return v < min ? min : v > max ? max : v;
@@ -48,6 +55,8 @@ class GameSimulation {
     this.events = [];
 
     this.boxes = [];
+    this.boxesDirty = true;
+    this._cachedBoxesArr = EMPTY_SNAP_ARR;
     this.pendingBagSpawns = [];
     this.snapSeq = 0;
     this.forceFullNext = true;
@@ -55,6 +64,10 @@ class GameSimulation {
     this.lastBoxesSig = '';
     this.lastMetaSnap = { ph: null, mp: null, cd: null, tl: null, hs: 0, hadPr: false, hadMn: false, hadLb: false };
     this.botSolids = (this.mapDef.solids || []).filter((s) => s.kind !== 'rail');
+    this._connectedKarts = [];
+    this._aliveKarts = [];
+    this._activeKarts = [];
+    this._safeSpotPool = this.getSafeSpotPool();
 
     const spawns = this.mapDef.spawns;
     const usedColors = new Set();
@@ -257,54 +270,85 @@ class GameSimulation {
     return { x, y: 0, z };
   }
 
+  getSafeSpotPool() {
+    let pool = SAFE_SPOT_POOL_CACHE.get(this.mapId);
+    if (pool) return pool;
+    pool = [];
+    for (let i = 0; i < 800 && pool.length < 160; i++) {
+      const cand = this.sampleCandidateBagSpot();
+      if (this.isSafeStashSpot(cand.x, cand.y, cand.z)) {
+        pool.push({ x: round2(cand.x), y: round2(cand.y), z: round2(cand.z) });
+      }
+    }
+    SAFE_SPOT_POOL_CACHE.set(this.mapId, pool);
+    return pool;
+  }
+
   findSafeStashSpot(avoidSpot = null, minBagGap = config.STASH_RESPAWN_MIN_GAP, minPlayerGap = config.STASH_PLAYER_CLEARANCE) {
     const avoidGap = config.STASH_AVOID_PREV_SPOT_DIST || 24;
-    const activeKarts = Array.from(this.players.values()).filter((p) => p.connected && p.respawnTimer <= 0);
+    const avoidGap2 = avoidGap * avoidGap;
+    const playerGap2 = minPlayerGap * minPlayerGap;
+    const activeKarts = this._activeKarts;
+    activeKarts.length = 0;
+    for (const p of this.players.values()) {
+      if (p.connected && p.respawnTimer <= 0) activeKarts.push(p);
+    }
+
     let bestFallback = null;
     let bestFallbackScore = -1;
 
-    const passesConstraints = (cand, bagGap, playerGap) => {
+    const passesConstraints = (cand, bagGap2) => {
       if (avoidSpot) {
         const dPrev2 = (cand.x - avoidSpot.x) ** 2 + (cand.z - avoidSpot.z) ** 2;
-        if (dPrev2 < avoidGap * avoidGap) return false;
+        if (dPrev2 < avoidGap2) return false;
       }
-      for (const b of this.boxes) {
+      for (let i = 0; i < this.boxes.length; i++) {
+        const b = this.boxes[i];
         const d2 = (cand.x - b.x) ** 2 + (cand.z - b.z) ** 2;
-        if (d2 < bagGap * bagGap) return false;
+        if (d2 < bagGap2) return false;
       }
-      for (const k of activeKarts) {
+      for (let i = 0; i < activeKarts.length; i++) {
+        const k = activeKarts[i];
         const d2 = (cand.x - k.x) ** 2 + (cand.z - k.z) ** 2;
-        if (d2 < playerGap * playerGap) return false;
+        if (d2 < playerGap2) return false;
       }
       return true;
     };
 
-    const minDistToAll = (cand) => {
-      let minD = Infinity;
-      for (const b of this.boxes) {
-        minD = Math.min(minD, Math.hypot(cand.x - b.x, cand.z - b.z));
+    const minDist2ToAll = (cand) => {
+      let minD2 = Infinity;
+      for (let i = 0; i < this.boxes.length; i++) {
+        const b = this.boxes[i];
+        const d2 = (cand.x - b.x) ** 2 + (cand.z - b.z) ** 2;
+        if (d2 < minD2) minD2 = d2;
       }
-      for (const k of activeKarts) {
-        minD = Math.min(minD, Math.hypot(cand.x - k.x, cand.z - k.z));
+      for (let i = 0; i < activeKarts.length; i++) {
+        const k = activeKarts[i];
+        const d2 = (cand.x - k.x) ** 2 + (cand.z - k.z) ** 2;
+        if (d2 < minD2) minD2 = d2;
       }
       if (avoidSpot) {
-        minD = Math.min(minD, Math.hypot(cand.x - avoidSpot.x, cand.z - avoidSpot.z));
+        const d2 = (cand.x - avoidSpot.x) ** 2 + (cand.z - avoidSpot.z) ** 2;
+        if (d2 < minD2) minD2 = d2;
       }
-      return minD;
+      return minD2;
     };
 
+    const pool = this._safeSpotPool;
     const bagTiers = [minBagGap, Math.max(20, minBagGap * 0.72), Math.max(14, minBagGap * 0.45)];
-    for (const gap of bagTiers) {
-      for (let attempt = 0; attempt < 95; attempt++) {
-        const cand = this.sampleCandidateBagSpot();
-        if (!this.isSafeStashSpot(cand.x, cand.y, cand.z)) continue;
-        const score = minDistToAll(cand);
-        if (score > bestFallbackScore) {
-          bestFallbackScore = score;
-          bestFallback = cand;
-        }
-        if (passesConstraints(cand, gap, minPlayerGap)) {
-          return cand;
+    if (pool && pool.length > 0) {
+      for (const gap of bagTiers) {
+        const gap2 = gap * gap;
+        for (let attempt = 0; attempt < 64; attempt++) {
+          const cand = pool[Math.floor(Math.random() * pool.length)];
+          const score = minDist2ToAll(cand);
+          if (score > bestFallbackScore) {
+            bestFallbackScore = score;
+            bestFallback = cand;
+          }
+          if (passesConstraints(cand, gap2)) {
+            return cand;
+          }
         }
       }
     }
@@ -344,6 +388,7 @@ class GameSimulation {
 
   spawnInitialBags() {
     this.boxes = [];
+    this.boxesDirty = true;
     this.pendingBagSpawns = [];
     this.snapSeq = 0;
     this.forceFullNext = true;
@@ -885,18 +930,17 @@ class GameSimulation {
 
     // Require at least one connected human player (keep bots paused if solo human drops briefly)
     let hasConnectedHuman = false;
-    const connectedKarts = [];
+    let anyHumanExists = false;
+    const connectedKarts = this._connectedKarts;
+    connectedKarts.length = 0;
     for (const k of this.players.values()) {
+      if (!k.isBot) anyHumanExists = true;
       if (k.connected) {
         connectedKarts.push(k);
         if (!k.isBot) hasConnectedHuman = true;
       }
     }
-    if (!hasConnectedHuman && connectedKarts.length === 0) return;
-    if (!hasConnectedHuman) {
-      const anyHumanExists = Array.from(this.players.values()).some((k) => !k.isBot);
-      if (anyHumanExists) return;
-    }
+    if (!hasConnectedHuman && (connectedKarts.length === 0 || anyHumanExists)) return;
 
     // 3-2-1-GO countdown freeze before driving, bots, and match clock start
     if (this.countdownTimer > 0) {
@@ -922,7 +966,8 @@ class GameSimulation {
     }
 
     // 1. Update kart timers, respawns, AI bot steering, physics, and hold-fire weapons
-    const aliveKarts = [];
+    const aliveKarts = this._aliveKarts;
+    aliveKarts.length = 0;
     for (const k of connectedKarts) {
       if (k.fireCooldown > 0) k.fireCooldown = Math.max(0, k.fireCooldown - dt);
       if (k.equipLockTimer > 0) k.equipLockTimer = Math.max(0, k.equipLockTimer - dt);
@@ -1056,6 +1101,7 @@ class GameSimulation {
             isTrap: this.rollTrapFlag(bx, bz)
           };
           this.boxes.push(bag);
+          this.boxesDirty = true;
           this.events.push(['bag_drop', bag.id, bag.x, bag.y, bag.z, bag.isTrap ? 1 : 0]);
         }
       }
@@ -1075,6 +1121,7 @@ class GameSimulation {
           const by = round2(box.y);
           const bz = round2(box.z);
           this.boxes.splice(bi, 1);
+          this.boxesDirty = true;
 
           if (box.isTrap) {
             // Fake weapon bag (trap bag): weapon slot stays empty, knockback + 25 dmg (down to 1 HP max, 0 under 30 HP / shield / spawnInvuln)
@@ -1384,8 +1431,8 @@ class GameSimulation {
       } else {
         const delta = { i: k.id };
         let changed = false;
-        for (const key of Object.keys(fullKart)) {
-          if (key === 'i') continue;
+        for (let ki = 0; ki < KART_SNAP_KEYS.length; ki++) {
+          const key = KART_SNAP_KEYS[ki];
           if (fullKart[key] !== prev[key]) {
             delta[key] = fullKart[key];
             changed = true;
@@ -1401,36 +1448,44 @@ class GameSimulation {
       if (!this.players.has(id)) this.lastKartSnap.delete(id);
     }
 
-    const boxesArr = this.boxes.map((b) => [b.id, round2(b.x), round2(b.y), round2(b.z), b.isTrap ? 1 : 0]);
-    const boxesSig = boxesArr.map((b) => `${b[0]}:${b[4]}`).join(',');
-    const sendBoxes = isFull || boxesSig !== this.lastBoxesSig;
-    this.lastBoxesSig = boxesSig;
+    const sendBoxes = isFull || this.boxesDirty;
+    if (this.boxesDirty || this._cachedBoxesArr === EMPTY_SNAP_ARR) {
+      this._cachedBoxesArr = this.boxes.map((b) => [b.id, round2(b.x), round2(b.y), round2(b.z), b.isTrap ? 1 : 0]);
+      this.boxesDirty = false;
+    }
+    const boxesArr = this._cachedBoxesArr;
 
-    const projArr = this.projectiles.map((p) => {
-      const code = PROJ_KIND_CODE[p.kind] || 0;
-      const base = [p.id, code, round2(p.x), round2(p.y), round2(p.z), round2(p.yaw)];
-      if (p.kind === 'puff_rocket') {
-        base.push(p.ownerId || '', p.targetId || '');
-      }
-      return base;
-    });
-    const minesArr = this.mines.map((m) => [
-      m.id,
-      round2(m.x),
-      round2(m.y),
-      round2(m.z),
-      m.armTimer <= 0 ? 1 : 0,
-      m.colorIndex
-    ]);
+    const projArr = this.projectiles.length > 0
+      ? this.projectiles.map((p) => {
+        const code = PROJ_KIND_CODE[p.kind] || 0;
+        const base = [p.id, code, round2(p.x), round2(p.y), round2(p.z), round2(p.yaw)];
+        if (p.kind === 'puff_rocket') {
+          base.push(p.ownerId || '', p.targetId || '');
+        }
+        return base;
+      })
+      : EMPTY_SNAP_ARR;
+    const minesArr = this.mines.length > 0
+      ? this.mines.map((m) => [
+        m.id,
+        round2(m.x),
+        round2(m.y),
+        round2(m.z),
+        m.armTimer <= 0 ? 1 : 0,
+        m.colorIndex
+      ])
+      : EMPTY_SNAP_ARR;
 
-    const lavaBombsArr = this.lavaBombs.map((b) => [
-      b.id,
-      b.x,
-      b.y,
-      b.z,
-      round2(1 - b.timer / b.maxTimer),
-      b.r
-    ]);
+    const lavaBombsArr = this.lavaBombs.length > 0
+      ? this.lavaBombs.map((b) => [
+        b.id,
+        b.x,
+        b.y,
+        b.z,
+        round2(1 - b.timer / b.maxTimer),
+        b.r
+      ])
+      : EMPTY_SNAP_ARR;
     const hedgeState = this.mapDef.activeHedgeGroup || 0;
 
     const ev = this.events;

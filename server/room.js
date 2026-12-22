@@ -167,7 +167,13 @@ class Room {
         gameTimeMinutes: this.gameTimeMinutes,
         mapId: this.mapId
       });
-      if (this.sim.phase === 'gameover') {
+      // Immediately send full snapshot so reconnecting client syncs kart/weapon/bags without waiting up to 50ms
+      const immSnap = this.sim.buildSnapshot(true);
+      immSnap.tk = Math.round(this.lastTickMs * 100) / 100;
+      this.sendTo(player, immSnap);
+      if (this.sim.phase === 'playing' && !this.loopTimer) {
+        this.startLoops();
+      } else if (this.sim.phase === 'gameover') {
         this.sendTo(player, this.buildGameOverPayload());
       }
     }
@@ -322,10 +328,15 @@ class Room {
     if (requesterId !== this.hostId) return;
     if (this.players.size < 1) return;
 
-    // Require all players in the lobby to be ready
+    // Require at least 1 connected player and all connected players in the lobby to be ready
+    let connectedCount = 0;
     for (const p of this.players.values()) {
-      if (!p.ready) return;
+      if (p.connected) {
+        connectedCount += 1;
+        if (!p.ready) return;
+      }
     }
+    if (connectedCount < 1) return;
 
     this.touchActivity();
     this.state = 'playing';
@@ -407,6 +418,7 @@ class Room {
     }
 
     this.state = 'lobby';
+    // Keep disconnected players within their 30s reconnect grace window alive across rematches
     for (const p of this.players.values()) {
       p.ready = false;
     }
@@ -475,8 +487,11 @@ class Room {
           this.broadcast(snap);
         }
       } else {
+        // Pause simulation loop cleanly while all sockets are disconnected (resumes on reconnect)
         this.accumulator = 0;
         this.snapAccum = 0;
+        this.loopTimer = null;
+        return;
       }
 
       if (!this.destroyed && this.sim) {
@@ -485,7 +500,11 @@ class Room {
       }
     };
 
-    this.loopTimer = setTimeout(stepCycle, config.TICK_MS);
+    // Deterministic phase stagger (0..25ms) so concurrent rooms distribute evenly across the 33.3ms frame window
+    let idHash = 0;
+    for (let i = 0; i < this.id.length; i++) idHash = (idHash * 31 + this.id.charCodeAt(i)) | 0;
+    const phaseOffset = Math.abs(idHash) % 26;
+    this.loopTimer = setTimeout(stepCycle, Math.max(8, config.TICK_MS + phaseOffset));
   }
 
   stopLoops() {
