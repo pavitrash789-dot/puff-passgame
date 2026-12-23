@@ -129,10 +129,6 @@ function createGameServer(options = {}) {
     res.status(200).type('text/plain').send('ok');
   });
 
-  app.get('/robots.txt', (_req, res) => {
-    res.status(200).type('text/plain; charset=utf-8').send('User-agent: *\nAllow: /\n');
-  });
-
   app.get('/.well-known/assetlinks.json', (_req, res) => {
     res.setHeader('Cache-Control', 'no-cache');
     res.sendFile(path.join(clientDir, '.well-known', 'assetlinks.json'));
