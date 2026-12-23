@@ -133,6 +133,16 @@ function createGameServer(options = {}) {
     res.status(200).type('text/plain; charset=utf-8').send('User-agent: *\nAllow: /\n');
   });
 
+  app.get('/.well-known/assetlinks.json', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(path.join(clientDir, '.well-known', 'assetlinks.json'));
+  });
+
+  app.get('/download', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(path.join(clientDir, 'download.html'));
+  });
+
   app.use('/vendor/three', express.static(threeBuildDir, {
     maxAge: '7d',
     immutable: true
@@ -147,7 +157,11 @@ function createGameServer(options = {}) {
 
   app.use(express.static(clientDir, {
     setHeaders: (res, filePath) => {
-      if (filePath.endsWith('.html')) {
+      if (
+        filePath.endsWith('.html') ||
+        filePath.endsWith('sw.js') ||
+        filePath.endsWith('.webmanifest')
+      ) {
         res.setHeader('Cache-Control', 'no-cache');
       } else {
         res.setHeader('Cache-Control', 'public, max-age=3600');

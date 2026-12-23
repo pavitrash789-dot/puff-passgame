@@ -1,0 +1,34 @@
+{
+  "id": "/",
+  "name": "Puff & Pass",
+  "short_name": "Puff & Pass",
+  "description": "Online 3D cartoon kart battle arena — collect stash weapons, drift boost, and battle friends!",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "landscape",
+  "theme_color": "#12361a",
+  "background_color": "#12361a",
+  "categories": ["games", "action", "racing"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

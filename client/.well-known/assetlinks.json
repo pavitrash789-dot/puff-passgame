@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.puffandpass.game",
+      "sha256_cert_fingerprints": [
+        "17:7C:34:E6:68:D4:45:B8:CB:09:E6:4E:DC:D0:66:E6:E2:1B:12:6F:CF:B4:E9:8B:D4:B2:2F:12:99:70:47:60"
+      ]
+    }
+  }
+]

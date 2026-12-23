@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#12361a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Puff &amp; Pass" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
+  <title>Install Puff &amp; Pass — Android APK &amp; iPhone</title>
+  <style>
+    @font-face {
+      font-family: 'Fredoka';
+      font-style: normal;
+      font-weight: 600 700;
+      font-display: swap;
+      src: url('/fonts/fredoka-latin.woff2') format('woff2');
+    }
+
+    @font-face {
+      font-family: 'Plus Jakarta Sans';
+      font-style: normal;
+      font-weight: 500 800;
+      font-display: swap;
+      src: url('/fonts/plus-jakarta-sans-latin.woff2') format('woff2');
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      min-height: 100dvh;
+      background: radial-gradient(circle at top, #2f8c39 0%, #12361a 55%, #091d0e 100%);
+      color: #f3fae9;
+      font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .wrap {
+      max-width: 780px;
+      margin: 0 auto;
+      padding:
+        max(22px, calc(env(safe-area-inset-top) + 12px))
+        max(18px, calc(env(safe-area-inset-right) + 14px))
+        max(34px, calc(env(safe-area-inset-bottom) + 18px))
+        max(18px, calc(env(safe-area-inset-left) + 14px));
+    }
+
+    .hero {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 22px;
+      padding: 18px 20px;
+      border-radius: 22px;
+      background: rgba(19, 44, 25, 0.94);
+      border: 3px solid #071209;
+      box-shadow: 0 6px 0 #071209, 0 14px 32px rgba(0, 0, 0, 0.45);
+    }
+
+    .hero-icon {
+      width: 74px;
+      height: 74px;
+      border-radius: 18px;
+      border: 3px solid #071209;
+      flex-shrink: 0;
+      box-shadow: 0 3px 0 #071209;
+    }
+
+    .hero h1 {
+      margin: 0 0 4px;
+      font-family: 'Fredoka', 'Trebuchet MS', sans-serif;
+      font-size: clamp(1.5rem, 4.5vw, 2.15rem);
+      color: #ffe248;
+      letter-spacing: 0.02em;
+    }
+
+    .hero p {
+      margin: 0;
+      color: #b0d4af;
+      font-size: 0.92rem;
+      line-height: 1.45;
+    }
+
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 16px;
+      margin-bottom: 22px;
+    }
+
+    .card {
+      padding: 20px 20px 22px;
+      border-radius: 20px;
+      background: #132c19;
+      border: 3px solid #071209;
+      box-shadow: 0 5px 0 #071209, 0 12px 28px rgba(0, 0, 0, 0.4);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .platform-badge {
+      align-self: flex-start;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      border: 2px solid #071209;
+    }
+
+    .badge-android {
+      background: #6ee447;
+      color: #08140a;
+    }
+
+    .badge-ios {
+      background: #52a9ff;
+      color: #071327;
+    }
+
+    .card h2 {
+      margin: 0;
+      font-family: 'Fredoka', 'Trebuchet MS', sans-serif;
+      font-size: 1.35rem;
+      color: #fffbe6;
+    }
+
+    .card p,
+    .steps {
+      margin: 0;
+      color: #c8e5c7;
+      font-size: 0.92rem;
+      line-height: 1.5;
+    }
+
+    .steps {
+      padding-left: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .steps strong {
+      color: #ffe248;
+    }
+
+    .btn-apk {
+      margin-top: auto;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 14px 18px;
+      border-radius: 16px;
+      border: 3px solid #071209;
+      background: linear-gradient(180deg, #86f257 0%, #58cb35 100%);
+      color: #08140a;
+      font-family: 'Fredoka', 'Trebuchet MS', sans-serif;
+      font-size: 1.12rem;
+      font-weight: 700;
+      text-decoration: none;
+      box-shadow: 0 5px 0 #071209;
+      transition: transform 0.08s ease, filter 0.12s ease;
+    }
+
+    .btn-apk:hover {
+      filter: brightness(1.06);
+      transform: translateY(-1px);
+    }
+
+    .btn-apk:active {
+      transform: translateY(3px);
+      box-shadow: 0 2px 0 #071209;
+    }
+
+    .note {
+      font-size: 0.8rem;
+      color: #9ec49d;
+      line-height: 1.45;
+    }
+
+    .footer-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .btn-back {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 11px 18px;
+      border-radius: 14px;
+      border: 2.5px solid #071209;
+      background: #1c3f24;
+      color: #f3fae9;
+      font-weight: 800;
+      font-size: 0.94rem;
+      text-decoration: none;
+      box-shadow: 0 4px 0 #071209;
+    }
+
+    .btn-back:hover {
+      background: #255230;
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <section class="hero">
+      <img class="hero-icon" src="/icons/icon-192.png" width="74" height="74" alt="Puff &amp; Pass App Icon" />
+      <div>
+        <h1>Get Puff &amp; Pass on Your Phone</h1>
+        <p>Play the live 3D Kart Battle Arena fullscreen with no Play Store or App Store required.</p>
+      </div>
+    </section>
+
+    <section class="cards">
+      <article class="card">
+        <span class="platform-badge badge-android">Android APK</span>
+        <h2>Download for Android</h2>
+        <p>Installs Puff &amp; Pass as a fullscreen app that opens directly in landscape with Chrome Trusted Web Activity (no address bar).</p>
+        <ol class="steps">
+          <li>Tap <strong>Download Android APK</strong> below.</li>
+          <li>Open the downloaded <code>puff-and-pass.apk</code> file.</li>
+          <li>If Android prompts you, enable <strong>Install unknown apps</strong> for your browser, then tap <strong>Install</strong>.</li>
+        </ol>
+        <a
+          id="btn-download-apk"
+          class="btn-apk"
+          href="https://github.com/pavitrash789-dot/puff-passgame/releases/latest/download/puff-and-pass.apk"
+          download="puff-and-pass.apk"
+          rel="noopener"
+        >
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          <span>Download Android APK</span>
+        </a>
+        <p class="note">Hosted on GitHub Releases. Updates load automatically from the live game server.</p>
+      </article>
+
+      <article class="card">
+        <span class="platform-badge badge-ios">iPhone &amp; iPad</span>
+        <h2>Add to Home Screen (iOS)</h2>
+        <p>Apple installs web games through Safari without needing TestFlight or the App Store:</p>
+        <ol class="steps">
+          <li>Open <strong>https://puff-passgame.onrender.com/</strong> in <strong>Safari</strong> (not inside Instagram, WhatsApp, or Chrome).</li>
+          <li>Tap the <strong>Share</strong> icon (square with an up arrow) at the bottom of Safari.</li>
+          <li>Scroll down and tap <strong>Add to Home Screen</strong>, then tap <strong>Add</strong>.</li>
+          <li>Open the new <strong>Puff &amp; Pass</strong> icon on your Home Screen and turn your iPhone sideways to race in fullscreen landscape.</li>
+        </ol>
+        <p class="note">Always pulls the latest version when online. Safe areas keep touch buttons clear of the notch and home bar.</p>
+      </article>
+    </section>
+
+    <div class="footer-actions">
+      <a href="/" class="btn-back">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="15 18 9 12 15 6"/>
+        </svg>
+        <span>Play in Browser</span>
+      </a>
+      <span class="note">Package: <code>com.puffandpass.game</code></span>
+    </div>
+  </main>
+</body>
+</html>

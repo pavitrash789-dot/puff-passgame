@@ -252,6 +252,7 @@ const els = {
   btnJoinGo: document.getElementById('btn-join-go'),
   homeError: document.getElementById('home-error'),
   countdownBanner: document.getElementById('countdown-banner'),
+  rotateOverlay: document.getElementById('rotate-overlay'),
 
   lobbyRoomId: document.getElementById('lobby-room-id'),
   lobbyMap: document.getElementById('lobby-map'),
@@ -498,6 +499,7 @@ function showScreen(name) {
     renderer.resize();
     resetTouchJoystickRest();
   }
+  updateRotateOverlay();
 }
 
 function setConnBanner(text, isError) {
@@ -2283,11 +2285,15 @@ els.btnReady.addEventListener('click', () => {
 
 function requestAppFullscreen() {
   const el = document.documentElement;
-  if (document.fullscreenElement || document.webkitFullscreenElement) return;
-  if (el.requestFullscreen) {
-    el.requestFullscreen().catch(() => {});
-  } else if (el.webkitRequestFullscreen) {
-    try { el.webkitRequestFullscreen(); } catch (_) {}
+  if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+    if (el.requestFullscreen) {
+      el.requestFullscreen().catch(() => {});
+    } else if (el.webkitRequestFullscreen) {
+      try { el.webkitRequestFullscreen(); } catch (_) {}
+    }
+  }
+  if (screen.orientation && screen.orientation.lock) {
+    screen.orientation.lock('landscape').catch(() => {});
   }
 }
 
@@ -2351,16 +2357,36 @@ if (els.btnFullscreen) {
 }
 
 window.addEventListener('fullscreenchange', () => renderer.resize());
+const isIphoneDevice = /iPhone|iPod/i.test(navigator.userAgent || '') ||
+  (/MacIntel/i.test(navigator.platform || '') && navigator.maxTouchPoints > 1 && Math.min(window.screen.width, window.screen.height) <= 500);
+
+function updateRotateOverlay() {
+  if (!els.rotateOverlay) return;
+  const isPortrait = window.innerHeight > window.innerWidth;
+  const isTouch = document.body.classList.contains('is-touch');
+  const shouldShow = isPortrait && (isIphoneDevice || (isTouch && state.screen === 'game'));
+  els.rotateOverlay.classList.toggle('hidden', !shouldShow);
+}
+
 window.addEventListener('resize', () => {
   renderer.resize();
+  updateRotateOverlay();
   if (state.screen === 'game') resetTouchJoystickRest();
 });
 window.addEventListener('orientationchange', () => {
   setTimeout(() => {
     renderer.resize();
+    updateRotateOverlay();
     if (state.screen === 'game') resetTouchJoystickRest();
   }, 120);
 });
+
+updateRotateOverlay();
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+  });
+}
 
 const params = new URLSearchParams(window.location.search);
 const urlRoom = params.get('room');
