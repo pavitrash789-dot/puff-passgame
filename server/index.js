@@ -129,6 +129,10 @@ function createGameServer(options = {}) {
     res.status(200).type('text/plain').send('ok');
   });
 
+  app.get('/robots.txt', (_req, res) => {
+    res.status(200).type('text/plain; charset=utf-8').send('User-agent: *\nAllow: /\n');
+  });
+
   app.use('/vendor/three', express.static(threeBuildDir, {
     maxAge: '7d',
     immutable: true
