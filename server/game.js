@@ -817,7 +817,7 @@ class GameSimulation {
       return;
     }
 
-    if (Math.abs(bot.speed) < 7) {
+    if (Math.abs(bot.speed) < 7 * (KartPhysics.KART_SPEED_MULTIPLIER || 1)) {
       bot.aiStuckTimer += dt;
       if (bot.aiStuckTimer > 0.75) {
         bot.aiStuckTimer = 0;
@@ -895,7 +895,7 @@ class GameSimulation {
       }
 
       bot.aiCachedSteer = steer;
-      bot.aiCachedDrift = Math.abs(rightDot) > 0.65 && bot.speed > 26;
+      bot.aiCachedDrift = Math.abs(rightDot) > 0.65 && bot.speed > 26 * (KartPhysics.KART_SPEED_MULTIPLIER || 1);
     }
 
     bot.input.throttle = 1;
@@ -994,6 +994,9 @@ class GameSimulation {
       }
 
       aliveKarts.push(k);
+      k._prevX = k.x;
+      k._prevY = k.y;
+      k._prevZ = k.z;
       const ev = KartPhysics.stepKart(k, k.input, dt, this.mapDef);
       k.input.jump = false;
       if (ev.triggeredJumpPad) this.events.push(['jpad', k.id]);
@@ -1070,9 +1073,10 @@ class GameSimulation {
           b.vz += nz * impulse;
 
           // Nitro boost ram damage
-          if (a.boostTimer > 0.1 && b.boostTimer <= 0 && -vn > 34) {
+          const ramThreshold = 34 * (KartPhysics.KART_SPEED_MULTIPLIER || 1);
+          if (a.boostTimer > 0.1 && b.boostTimer <= 0 && -vn > ramThreshold) {
             this.applyDamage(b, 22, a.id, 5, nx * 28, nz * 28);
-          } else if (b.boostTimer > 0.1 && a.boostTimer <= 0 && -vn > 34) {
+          } else if (b.boostTimer > 0.1 && a.boostTimer <= 0 && -vn > ramThreshold) {
             this.applyDamage(a, 22, b.id, 5, -nx * 28, -nz * 28);
           }
         }
@@ -1107,72 +1111,114 @@ class GameSimulation {
       }
     }
 
-    const boxTouchR2 = (KartPhysics.KART_RADIUS + 2.4) * (KartPhysics.KART_RADIUS + 2.4);
+    const pickupExtra = Number(config.PICKUP_EXTRA_RADIUS);
+    const pickupR = KartPhysics.KART_RADIUS + (Number.isFinite(pickupExtra) ? pickupExtra : 3.6);
+    const boxTouchR2 = pickupR * pickupR;
+
+    const canKartReachBag = (kx, ky, kz, box) => {
+      // Block pickup from different elevation levels (e.g. under a bridge or up on deck)
+      if (Math.abs((ky + 1.0) - (box.y + 1.4)) > 2.6) return false;
+      // Block pickup through walls, hedges, landmarks, or hillside solids
+      for (let s = 1; s <= 4; s++) {
+        const u = s / 5;
+        const sx = kx + (box.x - kx) * u;
+        const sy = ky + (box.y - ky) * u + 1.25;
+        const sz = kz + (box.z - kz) * u;
+        if (KartPhysics.isPointSolid3D(this.mapDef, sx, sy, sz, 0.35)) {
+          return false;
+        }
+      }
+      return true;
+    };
+
     for (let bi = this.boxes.length - 1; bi >= 0; bi--) {
       const box = this.boxes[bi];
+      let bestKart = null;
+      let bestDist2 = Infinity;
+
       for (const k of aliveKarts) {
         if (k.weaponId) continue; // Already holding a weapon: drive right through without collecting
         if (box.isTrap && k.isBot && !this.botFallsForTrap(k.id, box.id)) continue; // Bots avoid ~half of traps
-        if (Math.abs((k.y + 1.0) - (box.y + 1.4)) > 2.8) continue;
-        const dx = k.x - box.x;
-        const dz = k.z - box.z;
-        if (dx * dx + dz * dz <= boxTouchR2) {
-          const bx = round2(box.x);
-          const by = round2(box.y);
-          const bz = round2(box.z);
-          this.boxes.splice(bi, 1);
-          this.boxesDirty = true;
 
-          if (box.isTrap) {
-            // Fake weapon bag (trap bag): weapon slot stays empty, knockback + 25 dmg (down to 1 HP max, 0 under 30 HP / shield / spawnInvuln)
-            const immune = k.spawnInvuln > 0 || (k.shieldTimer > 0 && k.shieldHp > 0);
-            const lowHpSafe = k.hp < (Number(config.TRAP_BAG_LOW_HP_THRESHOLD) || 30);
-            let dmg = 0;
-            if (!immune && !lowHpSafe) {
-              const rawDmg = Number(config.TRAP_BAG_DAMAGE) || 25;
-              const minHp = Number(config.TRAP_BAG_MIN_HP) || 1;
-              dmg = Math.min(rawDmg, Math.max(0, k.hp - minHp));
-              k.hp = Math.max(minHp, k.hp - dmg);
-            }
-            const kx = k.x - bx;
-            const kz = k.z - bz;
-            const kLen = Math.hypot(kx, kz) || 1;
-            const rx = kLen > 0.05 ? kx / kLen : Math.sin(k.yaw);
-            const rz = kLen > 0.05 ? kz / kLen : Math.cos(k.yaw);
-            k.vx = rx * 28;
-            k.vz = rz * 28;
-            k.vy = Math.max(k.vy, 10);
-            k.grounded = false;
-            this.events.push(['trap', k.id, bx, by, bz, round2(dmg)]);
+        // Closest point on the kart's swept path segment (prev -> current) so boosting never skips a pickup
+        const px = typeof k._prevX === 'number' ? k._prevX : k.x;
+        const py = typeof k._prevY === 'number' ? k._prevY : k.y;
+        const pz = typeof k._prevZ === 'number' ? k._prevZ : k.z;
+        const segDx = k.x - px;
+        const segDz = k.z - pz;
+        const segLen2 = segDx * segDx + segDz * segDz;
+        const t = segLen2 > 0.0001
+          ? clamp(((box.x - px) * segDx + (box.z - pz) * segDz) / segLen2, 0, 1)
+          : 1;
+        const cx = px + segDx * t;
+        const cy = py + (k.y - py) * t;
+        const cz = pz + segDz * t;
+
+        const dx = cx - box.x;
+        const dz = cz - box.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 <= boxTouchR2 && d2 < bestDist2 && canKartReachBag(cx, cy, cz, box)) {
+          bestDist2 = d2;
+          bestKart = k;
+        }
+      }
+
+      if (bestKart) {
+        const k = bestKart;
+        const bx = round2(box.x);
+        const by = round2(box.y);
+        const bz = round2(box.z);
+        this.boxes.splice(bi, 1);
+        this.boxesDirty = true;
+
+        if (box.isTrap) {
+          // Fake weapon bag (trap bag): weapon slot stays empty, knockback + 25 dmg (down to 1 HP max, 0 under 30 HP / shield / spawnInvuln)
+          const immune = k.spawnInvuln > 0 || (k.shieldTimer > 0 && k.shieldHp > 0);
+          const lowHpSafe = k.hp < (Number(config.TRAP_BAG_LOW_HP_THRESHOLD) || 30);
+          let dmg = 0;
+          if (!immune && !lowHpSafe) {
+            const rawDmg = Number(config.TRAP_BAG_DAMAGE) || 25;
+            const minHp = Number(config.TRAP_BAG_MIN_HP) || 1;
+            dmg = Math.min(rawDmg, Math.max(0, k.hp - minHp));
+            k.hp = Math.max(minHp, k.hp - dmg);
+          }
+          const kx = k.x - bx;
+          const kz = k.z - bz;
+          const kLen = Math.hypot(kx, kz) || 1;
+          const rx = kLen > 0.05 ? kx / kLen : Math.sin(k.yaw);
+          const rz = kLen > 0.05 ? kz / kLen : Math.cos(k.yaw);
+          k.vx = rx * 28;
+          k.vz = rz * 28;
+          k.vy = Math.max(k.vy, 10);
+          k.grounded = false;
+          this.events.push(['trap', k.id, bx, by, bz, round2(dmg)]);
+        } else {
+          const puffIdx = weaponIndexOf('puff_rocket');
+          const puffRate = Number(config.PUFF_ROCKET_DROP_RATE) || 0.22;
+          let wIdx = 0;
+          if (puffIdx >= 0 && Math.random() < puffRate) {
+            wIdx = puffIdx;
           } else {
-            const puffIdx = weaponIndexOf('puff_rocket');
-            const puffRate = Number(config.PUFF_ROCKET_DROP_RATE) || 0.22;
-            let wIdx = 0;
-            if (puffIdx >= 0 && Math.random() < puffRate) {
-              wIdx = puffIdx;
-            } else {
-              const others = [];
-              for (let wi = 0; wi < KartPhysics.WEAPONS_3D.length; wi++) {
-                if (wi !== puffIdx) others.push(wi);
-              }
-              wIdx = others[Math.floor(Math.random() * others.length)] || 0;
+            const others = [];
+            for (let wi = 0; wi < KartPhysics.WEAPONS_3D.length; wi++) {
+              if (wi !== puffIdx) others.push(wi);
             }
-            const wDef = KartPhysics.WEAPONS_3D[wIdx];
-            k.weaponId = wDef.id;
-            k.weaponAmmo = wDef.ammo;
-            k.fireCooldown = 0;
-            k.equipLockTimer = 1.45;
-            this.events.push(['box', k.id, bx, by, bz, wIdx]);
+            wIdx = others[Math.floor(Math.random() * others.length)] || 0;
           }
+          const wDef = KartPhysics.WEAPONS_3D[wIdx];
+          k.weaponId = wDef.id;
+          k.weaponAmmo = wDef.ammo;
+          k.fireCooldown = 0;
+          k.equipLockTimer = 1.45;
+          this.events.push(['box', k.id, bx, by, bz, wIdx]);
+        }
 
-          if (this.boxes.length + this.pendingBagSpawns.length < maxBags) {
-            const delay = minDelay + Math.random() * Math.max(0, maxDelay - minDelay);
-            this.pendingBagSpawns.push({
-              timer: delay,
-              avoidSpot: { x: bx, y: by, z: bz }
-            });
-          }
-          break;
+        if (this.boxes.length + this.pendingBagSpawns.length < maxBags) {
+          const delay = minDelay + Math.random() * Math.max(0, maxDelay - minDelay);
+          this.pendingBagSpawns.push({
+            timer: delay,
+            avoidSpot: { x: bx, y: by, z: bz }
+          });
         }
       }
     }

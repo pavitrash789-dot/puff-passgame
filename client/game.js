@@ -2,7 +2,7 @@
 // Room/Lobby/Chat UI, Match Timer, WebAudio Engine & Combat SFX, Live FFA Leaderboard,
 // Tab Scoreboard, Results Podium, Prediction + Reconciliation & Interpolation.
 
-import { KartRenderer3D, HomeKartPreview, KART_STYLES } from './render3d.js?v=26';
+import { KartRenderer3D, HomeKartPreview, KART_STYLES } from './render3d.js?v=27';
 
 const FIXED_PRED_DT = 1 / 30;
 const BASE_INTERP_DELAY_MS = 105;

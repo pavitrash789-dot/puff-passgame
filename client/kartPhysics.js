@@ -11,6 +11,7 @@
   const KART_RADIUS = 2.0;
   const KART_HEIGHT = 2.4;
   const GRAVITY = 68;
+  const KART_SPEED_MULTIPLIER = 0.8; // Easy-to-tune global kart speed & accel scale (-20%)
 
   const WEAPONS_3D = [
     { id: 'disco', name: 'Disco Bomb', tag: 'DISCO', color: '#ff4de3', ammo: 1, cooldown: 0.45 },
@@ -23,12 +24,12 @@
   ];
 
   const TUNING = {
-    maxSpeed: 54,
-    reverseMaxSpeed: 22,
-    boostSpeedBonus: 26,
-    accel: 64,
-    brakeAccel: 78,
-    reverseAccel: 44,
+    maxSpeed: 54 * KART_SPEED_MULTIPLIER,
+    reverseMaxSpeed: 22 * KART_SPEED_MULTIPLIER,
+    boostSpeedBonus: 26 * KART_SPEED_MULTIPLIER,
+    accel: 64 * KART_SPEED_MULTIPLIER,
+    brakeAccel: 78 * KART_SPEED_MULTIPLIER,
+    reverseAccel: 44 * KART_SPEED_MULTIPLIER,
     drag: 2.2,
     airDrag: 0.45,
     turnRate: 2.35,
@@ -879,7 +880,7 @@
 
     // Drift activation & mini-turbo charge
     const speedMag = Math.abs(forwardSpeed);
-    if (wantDrift && kart.grounded && speedMag > 16) {
+    if (wantDrift && kart.grounded && speedMag > 16 * KART_SPEED_MULTIPLIER) {
       if (kart.driftDir === 0 && Math.abs(steerIn) > 0.15) {
         kart.driftDir = steerIn > 0 ? 1 : -1;
         kart.driftCharge = 0;
@@ -896,14 +897,14 @@
     } else {
       if (kart.driftDir !== 0 && kart.driftCharge >= TUNING.driftChargeThreshold) {
         kart.boostTimer = Math.max(kart.boostTimer, TUNING.miniBoostDuration);
-        forwardSpeed = Math.max(forwardSpeed, TUNING.maxSpeed + 16);
+        forwardSpeed = Math.max(forwardSpeed, TUNING.maxSpeed + 16 * KART_SPEED_MULTIPLIER);
       }
       kart.driftDir = 0;
       kart.driftCharge = 0;
     }
 
     // Steering response
-    const speedRatio = clamp(speedMag / 14, 0, 1);
+    const speedRatio = clamp(speedMag / (14 * KART_SPEED_MULTIPLIER), 0, 1);
     const revSign = forwardSpeed >= -2 ? 1 : -1;
     let effectiveSteer = steerIn;
     let turnRate = TUNING.turnRate;
@@ -1087,6 +1088,7 @@
     KART_RADIUS,
     KART_HEIGHT,
     GRAVITY,
+    KART_SPEED_MULTIPLIER,
     HILL_SKIRT_W,
     TUNING,
     WEAPONS_3D,

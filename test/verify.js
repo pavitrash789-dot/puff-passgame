@@ -282,22 +282,22 @@ async function runTests() {
       assert.ok(diagPeakY >= 7.6, `Diagonal climb on ${r.dir} ramp failed, peakY=${diagPeakY}`);
     }
 
-    // Drive through North Tunnel underneath overpass cleanly (y=0, x: -55 -> >48) + drive across North Bridge (y=8.5, z: -84 -> > -32)
+    // Drive through North Tunnel underneath overpass cleanly (y=0, x: -54 -> >48) + drive across North Bridge (y=8.5, z: -84 -> > -32)
     const tunnelKart = KartPhysics.createKartState('tnk', 'TunnelRunner', 0, { x: -54, y: 0, z: -96, yaw: -Math.PI / 2 });
-    for (let i = 0; i < 65; i++) {
+    for (let i = 0; i < 85; i++) {
       KartPhysics.stepKart(tunnelKart, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
     }
     assert.ok(tunnelKart.x > 48 && tunnelKart.y < 0.5, `Kart should drive straight through tunnel underneath deck, x=${tunnelKart.x} y=${tunnelKart.y}`);
 
     const bridgeKart = KartPhysics.createKartState('brk', 'BridgeRunner', 1, { x: 0, y: 8.5, z: -84, yaw: Math.PI });
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 55; i++) {
       KartPhysics.stepKart(bridgeKart, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
     }
     assert.ok(bridgeKart.z > -32 && bridgeKart.y >= 8.2, `Kart should cross elevated bridge cleanly onto center hill, z=${bridgeKart.z} y=${bridgeKart.y}`);
 
     // Drive smoothly down West curved ramp from Central Hill (y=8.5 -> y=0)
     const downKart = KartPhysics.createKartState('dnk', 'DownRamp', 2, { x: -30, y: 8.5, z: 0, yaw: Math.PI / 2 });
-    for (let i = 0; i < 55; i++) {
+    for (let i = 0; i < 70; i++) {
       KartPhysics.stepKart(downKart, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
     }
     assert.ok(downKart.y < 0.5 && downKart.x < -82, `Descending curved ramp reaches ring road cleanly, y=${downKart.y} x=${downKart.x}`);
@@ -312,7 +312,7 @@ async function runTests() {
 
     // Ring road West boost pad boosts kart smoothly
     const boostKart = KartPhysics.createKartState('tk', 'RingBoostTester', 1, { x: -134, y: 0, z: -18, yaw: Math.PI });
-    for (let i = 0; i < 25; i++) {
+    for (let i = 0; i < 35; i++) {
       KartPhysics.stepKart(boostKart, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
     }
     assert.strictEqual(boostKart.y, 0, 'Ring road keeps kart cleanly on ground');
@@ -329,7 +329,7 @@ async function runTests() {
     // Drive straight up the raised circular centre hill from diagonal side (no vertical wall!)
     const hillClimbKart = KartPhysics.createKartState('hk', 'HillClimbTester', 3, { x: -42, y: 0, z: -36, yaw: Math.atan2(-42, -36) });
     let climbedTilt = false;
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 80; i++) {
       KartPhysics.stepKart(hillClimbKart, { throttle: 0.75, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
       if (hillClimbKart.pitch > 0.12) climbedTilt = true;
     }
@@ -337,7 +337,7 @@ async function runTests() {
 
     // Drive up West ramp from BOTTOM at LOW speed and HIGH speed without bouncing/sticking
     const lowBottom = KartPhysics.createKartState('lb', 'LowBottom', 0, { x: -88, y: 0, z: 0, yaw: -Math.PI / 2 });
-    for (let i = 0; i < 90; i++) {
+    for (let i = 0; i < 115; i++) {
       KartPhysics.stepKart(lowBottom, { throttle: 0.5, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
     }
     assert.ok(lowBottom.y >= 8.0 && lowBottom.x > -34, `Low-speed bottom climb reaches plaza top y=${lowBottom.y.toFixed(2)}`);
@@ -345,7 +345,7 @@ async function runTests() {
     const highBottom = KartPhysics.createKartState('hb', 'HighBottom', 0, { x: -98, y: 0, z: 0, yaw: -Math.PI / 2 });
     highBottom.boostTimer = 2.0;
     let highAirTicks = 0;
-    for (let i = 0; i < 42; i++) {
+    for (let i = 0; i < 55; i++) {
       KartPhysics.stepKart(highBottom, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
       if (!highBottom.grounded) highAirTicks += 1;
     }
@@ -355,7 +355,7 @@ async function runTests() {
     const leftSideKart = KartPhysics.createKartState('ls', 'LeftSide', 1, { x: -46, y: 0, z: -29, yaw: Math.PI });
     let leftRollSeen = false;
     let leftPeakY = 0;
-    for (let i = 0; i < 42; i++) {
+    for (let i = 0; i < 54; i++) {
       KartPhysics.stepKart(leftSideKart, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
       if (leftSideKart.y > leftPeakY) leftPeakY = leftSideKart.y;
       if (Math.abs(leftSideKart.roll) > 0.08) leftRollSeen = true;
@@ -365,7 +365,7 @@ async function runTests() {
     const rightSideKart = KartPhysics.createKartState('rs', 'RightSide', 2, { x: -46, y: 0, z: 29, yaw: 0 });
     let rightRollSeen = false;
     let rightPeakY = 0;
-    for (let i = 0; i < 42; i++) {
+    for (let i = 0; i < 54; i++) {
       KartPhysics.stepKart(rightSideKart, { throttle: 1, steer: 0, drift: false, jump: false }, 1 / 30, grove3d);
       if (rightSideKart.y > rightPeakY) rightPeakY = rightSideKart.y;
       if (Math.abs(rightSideKart.roll) > 0.08) rightRollSeen = true;
@@ -436,6 +436,27 @@ async function runTests() {
     const bagWinner = b1p.weaponId ? b1p : b2p;
     assert.ok(bagWinner.equipLockTimer > 1.3, 'Weapon awaits collection animation slot landing');
     assert.strictEqual(bagSim.triggerPlayerAttack(bagWinner.id), false, 'Weapon cannot fire before reaching slot');
+
+    // Verify easier pickup radius, swept path, wall/elevation blocking & nearest-kart priority
+    const pickSim = new GameSimulation([
+      { id: 'pk1', name: 'Farther', colorIndex: 0, connected: true },
+      { id: 'pk2', name: 'Closer', colorIndex: 1, connected: true }
+    ], null, 3, 'ruins', { fillBots: false });
+    const pk1 = pickSim.players.get('pk1');
+    const pk2 = pickSim.players.get('pk2');
+    // Under bridge blocked from top of bridge
+    pickSim.boxes = [{ id: 8801, x: 0, y: 7.2, z: 24, isTrap: false }];
+    pk1.x = 0; pk1.y = 0; pk1.z = 24; pk2.x = 120; pk2.y = 0; pk2.z = 0;
+    pickSim.step(1 / 30);
+    assert.strictEqual(pk1.weaponId, null, 'Kart under bridge must not collect bag on bridge');
+    // Too far away -> ignored; small gap pass (~half kart width beyond side) -> collected by nearest
+    pickSim.boxes = [{ id: 8802, x: 0, y: 0, z: 96, isTrap: false }];
+    pk1.x = 7.4; pk1.y = 0; pk1.z = 96; pk2.x = -7.4; pk2.y = 0; pk2.z = 96;
+    pickSim.step(1 / 30);
+    assert.strictEqual(pk1.weaponId, null, 'Too-far kart must not collect bag');
+    pk1.x = 4.5; pk1.y = 0; pk1.z = 96; pk2.x = -1.8; pk2.y = 0; pk2.z = 96;
+    pickSim.step(1 / 30);
+    assert.ok(pk2.weaponId !== null && pk1.weaponId === null && pickSim.boxes.length === 0, 'Nearest player collects contested bag within expanded radius');
 
     // Also collect a second bag 1s later to verify independent timers + total active <= 8
     for (let t = 0; t < 30; t++) bagSim.step(1 / 30);

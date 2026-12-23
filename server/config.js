@@ -273,7 +273,8 @@ module.exports = {
   HEART_DROP_CHANCE: 0.16,
   HEART_LIFETIME: 22,
 
-  // Stash Bag Spawning (3D Kart Arena — Easy-to-Tune Constants)
+  // Stash Bag Spawning & Pickup (3D Kart Arena — Easy-to-Tune Constants)
+  PICKUP_EXTRA_RADIUS: 3.6, // Extra pickup reach beyond KART_RADIUS (~half kart width beyond outer side)
   STASH_MAX_BAGS: 8,
   STASH_SPAWN_MIN_DELAY_S: 3,
   STASH_SPAWN_MAX_DELAY_S: 5,
